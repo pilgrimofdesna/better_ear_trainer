@@ -51,7 +51,7 @@ describe('melody generator', () => {
   });
 
   for (const mode of ['major', 'minor'] as const) {
-    for (const length of [3, 5, 8]) {
+    for (const length of [4, 5, 8]) {
       it(`${mode} length ${length}: starts/ends on tonic triad, stays in key`, () => {
         const pool = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
         const n = 100;
@@ -75,6 +75,26 @@ describe('melody generator', () => {
       });
     }
   }
+
+  it('short lines use the whole pool, not just 1, 3 and 5', () => {
+    for (const mode of ['major', 'minor'] as const) {
+      for (const length of [2, 3]) {
+        const first = new Set<number>();
+        const last = new Set<number>();
+        const all = new Set<number>();
+        for (let i = 0; i < 400; i++) {
+          const m = generateMelody({ mode, length, pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] });
+          first.add(pc(m.semis[0]));
+          last.add(pc(m.semis[length - 1]));
+          m.semis.forEach((x) => all.add(pc(x)));
+          for (let j = 1; j < length; j++) expect(transitionOk(m.semis[j - 1], m.semis[j], mode)).toBe(true);
+        }
+        expect(all.size).toBe(12); // every degree gets asked
+        expect(first.size).toBeGreaterThanOrEqual(10);
+        expect([...last].sort((a, b) => a - b)).toEqual(SCALES[mode]); // ends on any scale tone
+      }
+    }
+  });
 
   it('respects a diatonic-only pool', () => {
     for (const mode of ['major', 'minor'] as const) {
@@ -121,8 +141,10 @@ describe('melody generator', () => {
           const s = m.semis;
           expect(s).toHaveLength(length);
           for (const x of s) expect(pool).toContain(pc(x));
-          expect(home).toContain(pc(s[0]));
-          expect(home).toContain(pc(s[length - 1]));
+          if (length >= 4) {
+            expect(home).toContain(pc(s[0]));
+            expect(home).toContain(pc(s[length - 1]));
+          } else if (hasScale) expect(inScale(s[length - 1], mode)).toBe(true); // short lines: any start, scale-tone end
           for (let j = 1; j < length; j++) {
             const [a, b] = [s[j - 1], s[j]];
             expect(Math.abs(b - a)).toBeLessThanOrEqual(7);

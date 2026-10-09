@@ -80,8 +80,11 @@ export function resolutionSteps(p: number, pool: number[], mode: Mode): number[]
   return [];
 }
 
+const SHORT = 3; // lines this short skip the tonic-chord framing and the key check
+
 interface Plan {
-  ends: number[]; // pitch classes a line starts and ends on
+  ends: number[]; // pitch classes a line ends on (and starts on, unless anyStart)
+  anyStart: boolean; // short lines may start on any tone
   free: boolean; // no key rules: any pool tone may follow any other (pool without scale tones)
   steps: Map<number, number[]>; // chromatic pc -> intervals it may move by
   open: number[][]; // open[i]: placements at position i from which the line can still be finished
@@ -101,8 +104,13 @@ function makePlan(o: Opts, forceFree = false): Plan {
   const triad = o.pool.filter((p) => TONIC_TRIAD[o.mode].includes(p));
   const scaleTones = o.pool.filter((p) => inScale(p, o.mode));
   const chromatic = o.pool.filter((p) => !inScale(p, o.mode));
+  // Two or three notes can't pull the ear to another key after the context, and holding
+  // them to tonic-chord tones at both ends would leave almost nothing to ask (a 2-note line
+  // could only ever use 1, 3 and 5). They start anywhere and end on any scale tone.
+  const short = o.length <= SHORT;
   const plan: Plan = {
-    ends: triad.length ? triad : scaleTones.length ? scaleTones : o.pool,
+    ends: short && scaleTones.length ? scaleTones : triad.length ? triad : scaleTones.length ? scaleTones : o.pool,
+    anyStart: short,
     free: forceFree || !scaleTones.length,
     steps: new Map(chromatic.map((p) => [p, resolutionSteps(p, o.pool, o.mode)])),
     open: [],
@@ -120,7 +128,7 @@ function makePlan(o: Opts, forceFree = false): Plan {
 
 /** Pool pitch classes that occur in some line the plan can finish (window and recurrence rules aside). */
 function placeable(o: Opts, plan: Plan): number[] {
-  let reach = plan.open[0].filter((s) => plan.ends.includes(pc(s)));
+  let reach = plan.anyStart ? plan.open[0] : plan.open[0].filter((s) => plan.ends.includes(pc(s)));
   const seen = new Set(reach.map(pc));
   for (let i = 1; i < o.length; i++) {
     const from = reach;
@@ -131,7 +139,7 @@ function placeable(o: Opts, plan: Plan): number[] {
 }
 
 function attempt(o: Opts, plan: Plan): number[] | null {
-  const starts = plan.open[0].filter((s) => plan.ends.includes(pc(s)));
+  const starts = plan.anyStart ? plan.open[0] : plan.open[0].filter((s) => plan.ends.includes(pc(s)));
   if (!starts.length) return null;
   const seq = [pick(starts)];
 
@@ -194,7 +202,8 @@ export function generateMelody(opts: MelodyOptions, maxAttempts = 400): Melody {
     const cand = { semis: seq, attempts: a, keyRank: k.aloneRank, keyMargin: k.margin };
     const strict = o.length >= 4 ? k.aloneRank <= 2 : true;
     const has = want === null || seq.some((s) => pc(s) === want);
-    const passes = k.combinedRank === 0 && k.margin > 0.02 && strict;
+    // the key check needs a few notes to mean anything; short lines lean on the context
+    const passes = o.length <= SHORT || (k.combinedRank === 0 && k.margin > 0.02 && strict);
     if (has && passes) return cand;
     if (passes && (!pass || cand.keyMargin > pass.keyMargin)) pass = cand;
     if (has && (!best || cand.keyMargin > best.keyMargin)) best = cand;
