@@ -5,7 +5,7 @@ import type { Mode } from '../music/theory';
 import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
 
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.3.0';
 
 export type Exercise = 'single' | 'dictation';
 export type Selection = 'random' | 'biased';
@@ -256,6 +256,11 @@ export async function allFollowups(): Promise<FollowupRec[]> {
 
 /** Full backup as gzip JSONL: one line per session, trial and follow-up. */
 export async function exportBackup(): Promise<Blob> {
+  return gzip(await exportBackupText());
+}
+
+/** The same backup as plain JSONL text (import accepts both). */
+export async function exportBackupText(): Promise<string> {
   const { sessions, trials, followups } = await snapshot();
   const lines = [
     JSON.stringify({ type: 'meta', app: 'stellar-ear', version: APP_VERSION, schema: 2, exportedAt: Date.now() }),
@@ -263,7 +268,7 @@ export async function exportBackup(): Promise<Blob> {
     ...trials.map((t) => JSON.stringify({ type: 'trial', ...t })),
     ...followups.map((f) => JSON.stringify({ type: 'followup', ...f })),
   ];
-  return gzip(lines.join('\n'));
+  return lines.join('\n');
 }
 
 // Every device numbers its records from 1, so ids say nothing about identity
@@ -294,7 +299,9 @@ export interface ImportResult {
  *  transaction so a failure leaves nothing half-imported. */
 export function importBackup(file: Blob): Promise<ImportResult> {
   return serial(async () => {
-    const text = await gunzip(file);
+    // gzip (.jsonl.gz) or the plain-text backup saved from the claude.ai link
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    const text = head[0] === 0x1f && head[1] === 0x8b ? await gunzip(file) : await file.text();
     const fileS: SessionRec[] = [];
     const fileT: TrialRec[] = [];
     const fileF: FollowupRec[] = [];

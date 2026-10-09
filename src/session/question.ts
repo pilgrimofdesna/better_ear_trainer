@@ -68,23 +68,17 @@ export function buildQuestion(a: BuildArgs): Question {
     let oct = pick(octaves);
     let biasPattern: string | undefined;
     if (slot.selection === 'biased') {
-      const cands: string[] = [];
-      for (const p of pool) {
-        cands.push(`deg:${p}`);
-        for (const o of octaves) cands.push(`reg:${p}@${o}`);
-        for (const t of timbres) cands.push(`tim:${p}@${t}`);
-        if (a.prevTargetPc !== null) cands.push(`trans:${a.prevTargetPc}>${p}`);
-      }
-      biasPattern = model.pick(cands);
-      const [kind, body] = biasPattern.split(':');
-      if (kind === 'deg') targetPc = +body;
-      if (kind === 'reg') [targetPc, oct] = body.split('@').map(Number);
-      if (kind === 'tim') {
-        const [p, t] = body.split('@');
-        targetPc = +p;
-        timbre = t as TimbreId;
-      }
-      if (kind === 'trans') targetPc = +body.split('>')[1];
+      // Degree first, then the register and timbre it is weakest in. Picking the single
+      // weakest pattern of any kind let one early miss (which marks a degree's register,
+      // timbre and transition patterns all at once) pin the biased half on that degree
+      // until every one of those patterns had been cleared separately.
+      // Never the degree just asked, so the biased pair can't be the same note twice.
+      const fresh = pool.filter((p) => p !== a.prevTargetPc);
+      const degs = fresh.length ? fresh : pool;
+      biasPattern = model.pick(degs.map((p) => `deg:${p}`));
+      targetPc = +biasPattern.split(':')[1];
+      oct = +model.pick(octaves.map((o) => `reg:${targetPc}@${o}`)).split('@')[1];
+      timbre = model.pick(timbres.map((t) => `tim:${targetPc}@${t}`)).split('@')[1] as TimbreId;
     }
     const target = [targetPc + 12 * oct];
     const q: Question = {

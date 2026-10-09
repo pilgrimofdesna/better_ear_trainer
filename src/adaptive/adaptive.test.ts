@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BlockSchedule, WeaknessModel, latency, noteLatencies, outcomes, trialOk, units, withHints } from './model';
+import { BlockSchedule, SELECTION_RECENCY, WeaknessModel, latency, noteLatencies, outcomes, trialOk, units, withHints } from './model';
 import { analyze, patternHits, pct } from './stats';
 import { buildQuestion, type Question } from '../session/question';
 import { DEFAULTS, type Settings } from '../settings';
@@ -370,5 +370,39 @@ describe('condition spread', () => {
     const rows = analyze(ts).conditions.tonic;
     expect(rows.map((r) => r.k)).toEqual(['낮음 (C3–D3)', '중저 (D♯3–F3)', '중고 (F♯3–G♯3)', '높음 (A3–B3)']);
     expect(rows.map((r) => r.r.n)).toEqual([2, 2, 1, 2]);
+  });
+});
+
+describe('a few early misses do not pin the biased half', () => {
+  it('a now-perfect user who first missed 1 and 3 is soon asked every degree again', () => {
+    const model = new WeaknessModel([], 150, SELECTION_RECENCY);
+    const schedule = new BlockSchedule();
+    let prev = null as Question | null;
+    const ask = (i: number) =>
+      buildQuestion({ exercise: 'single', s: DEFAULTS, slot: schedule.next(), model, index: i, prevRef: prev, prevTargetPc: prev ? pc(prev.target[0]) : null });
+    // 40 questions where 1 and 3 are always missed (mis-taps, getting used to the app)
+    for (let i = 0; i < 40; i++) {
+      const q = ask(i);
+      const p = pc(q.target[0]);
+      model.add(record(q, [p === 0 || p === 4 ? 7 : p], i));
+      prev = q;
+    }
+    // then 120 perfect answers; look at the last 80
+    const biased: number[] = [];
+    let repeats = 0;
+    for (let i = 40; i < 160; i++) {
+      const q = ask(i);
+      const p = pc(q.target[0]);
+      if (q.slot.selection === 'biased') {
+        if (prev && pc(prev.target[0]) === p) repeats++;
+        if (i >= 80) biased.push(p);
+      }
+      model.add(record(q, [p], i));
+      prev = q;
+    }
+    const share13 = biased.filter((p) => p === 0 || p === 4).length / biased.length;
+    expect(repeats).toBe(0); // never the note just asked
+    expect(share13).toBeLessThan(0.6); // 2 of 7 degrees: 0.29 when unbiased
+    expect(new Set(biased).size).toBeGreaterThanOrEqual(6);
   });
 });

@@ -5,7 +5,8 @@ import { TIMBRES, type TimbreId } from '../audio/timbres';
 import { audio, playEvents, setVolume } from '../audio/engine';
 import type { ContextKind } from '../music/context';
 import { DEGREE_LABELS, LABEL_KINDS, midiToHz, type LabelKind } from '../music/theory';
-import { archiveOldTrials, exportBackup, importBackup, storageInfo, requestPersistence } from '../data/db';
+import { archiveOldTrials, exportBackup, exportBackupText, importBackup, storageInfo, requestPersistence } from '../data/db';
+import { inViewer, saveViaViewer, uploadLog } from '../data/cloud';
 
 const CONTEXTS: { id: ContextKind; name: string }[] = [
   { id: 'cadence', name: '카덴스' },
@@ -14,7 +15,7 @@ const CONTEXTS: { id: ContextKind; name: string }[] = [
   { id: 'arpeggio', name: '아르페지오' },
 ];
 
-type DataJob = 'export' | 'import' | 'archive';
+type DataJob = 'export' | 'import' | 'archive' | 'upload';
 
 function toggle<T>(arr: T[], v: T): T[] {
   return arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
@@ -53,14 +54,30 @@ export function SettingsPage() {
     }
   }
 
+  const doUpload = () =>
+    run(
+      'upload',
+      async () => {
+        const r = await uploadLog();
+        return `올렸어요 (기록 ${r.lines - 1}줄). 스레드에서 Claude에게 올렸다고 알려 주세요`;
+      },
+      '올리기 실패: 잠시 뒤 다시 시도해 주세요',
+    );
+
   const doExport = () =>
     run(
       'export',
       async () => {
+        const day = new Date().toISOString().slice(0, 10);
+        if (inViewer()) {
+          // the artifact viewer blocks plain download links; it saves the file itself after asking
+          await saveViaViewer(`stellar-ear-backup-${day}.txt`, await exportBackupText());
+          return '백업 파일을 저장했어요';
+        }
         const blob = await exportBackup();
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `stellar-ear-backup-${new Date().toISOString().slice(0, 10)}.jsonl.gz`;
+        a.download = `stellar-ear-backup-${day}.jsonl.gz`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         return '백업 파일을 만들었어요';
@@ -247,12 +264,17 @@ export function SettingsPage() {
           </p>
         )}
         <div class="row">
+          {inViewer() && (
+            <button class="primary" onClick={doUpload} disabled={!!busy}>
+              {busy === 'upload' ? '올리는 중…' : '기록을 Claude에게 올리기'}
+            </button>
+          )}
           <button onClick={doExport} disabled={!!busy}>
             {busy === 'export' ? '내보내는 중…' : '백업 내보내기'}
           </button>
           <label class="chip" style={{ cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.4 : 1 }} aria-disabled={!!busy}>
             {busy === 'import' ? '가져오는 중…' : '백업 가져오기'}
-            <input type="file" accept=".gz,application/gzip" style={{ display: 'none' }} disabled={!!busy} onChange={doImport} />
+            <input type="file" accept=".gz,.txt,application/gzip,text/plain" style={{ display: 'none' }} disabled={!!busy} onChange={doImport} />
           </label>
         </div>
         <div class="row">

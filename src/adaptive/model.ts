@@ -184,6 +184,9 @@ interface Stat {
   last: number;
 }
 
+/** Recency used when choosing questions (the stats page keeps the long memory, 1). */
+export const SELECTION_RECENCY = 0.85;
+
 export class WeaknessModel {
   private stats = new Map<string, Stat>();
   private n = 0; // trials seen
@@ -192,6 +195,7 @@ export class WeaknessModel {
   constructor(
     history: TrialRec[] = [],
     private halfLife = 150,
+    private recency = 1,
   ) {
     for (const t of history) this.add(t);
   }
@@ -213,8 +217,10 @@ export class WeaknessModel {
     }
     for (const o of outcomes(t, slow)) {
       const s = this.decayed(o.key);
-      s.err += o.err;
-      s.ok += 1 - o.err;
+      // With recency < 1 each new answer on a pattern fades its older ones (0.85: about the
+      // last 7 count), so it stops looking weak after a handful of right answers, not dozens.
+      s.err = s.err * this.recency + o.err;
+      s.ok = s.ok * this.recency + 1 - o.err;
       this.stats.set(o.key, s);
     }
   }
@@ -244,11 +250,10 @@ export class WeaknessModel {
 
   /** Thompson sampling: the candidate whose sampled error rate is highest. */
   pick(candidates: string[]): string {
-    const seen = candidates.filter((k) => this.evidence(k) > 0.5);
-    const pool = seen.length ? seen : candidates;
-    let best = pool[0];
+    // unseen candidates stay in (drawn from the prior), so untried degrees get their turn
+    let best = candidates[0];
     let bestV = -1;
-    for (const k of pool) {
+    for (const k of candidates) {
       const v = this.sample(k);
       if (v > bestV) {
         bestV = v;

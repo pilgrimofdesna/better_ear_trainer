@@ -5,7 +5,7 @@ import { skyFlash } from './sky';
 import { settings } from '../settings';
 import { audio, playEvents, stopAll, wallClock, setVolume } from '../audio/engine';
 import { buildQuestion, noPresentation, notePlayback, type Question, type Reference } from '../session/question';
-import { BlockSchedule, WeaknessModel, withHints } from '../adaptive/model';
+import { BlockSchedule, SELECTION_RECENCY, WeaknessModel, withHints } from '../adaptive/model';
 import { addFollowup, addTrial, allTrials, db, endSession, startSession, voidTrial, type Exercise, type TrialRec } from '../data/db';
 import { type Mode, SCALES, labelFor, freqOf, pc, resolutionPath } from '../music/theory';
 import type { NoteEvent, ContextPhrase } from '../music/context';
@@ -46,7 +46,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
 
   const r = useRef({
     sessionId: null as Promise<number> | null,
-    model: new WeaknessModel(),
+    model: new WeaknessModel([], 150, SELECTION_RECENCY),
     schedule: new BlockSchedule(),
     index: 0,
     prevRef: null as Reference | null,
@@ -131,7 +131,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     Promise.all([allTrials(), db.sessions.toArray().catch(() => [])])
       .then(([ts, ss]) => {
         r.current.history = withHints(ts, ss).filter((t) => t.exercise === exercise);
-        r.current.model = new WeaknessModel(r.current.history);
+        r.current.model = new WeaknessModel(r.current.history, 150, SELECTION_RECENCY);
       })
       .catch(() => {})
       .finally(() => setPhase('ready'));
@@ -374,7 +374,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     last.voided = true;
     last.trialId.then((id) => voidTrial(id, last.sessionId)).catch((e) => console.error('withdraw not saved', e));
     st.history = st.history.filter((t) => t !== last.rec);
-    st.model = new WeaknessModel(st.history);
+    st.model = new WeaknessModel(st.history, 150, SELECTION_RECENCY);
     setTally((t) => ({ n: t.n - 1, ok: t.ok - (last.rec.allCorrect ? 1 : 0), streak: 0 }));
     setNotice('방금 기록을 지웠어요. 통계와 출제에서 빠져요');
     window.setTimeout(() => setNotice(''), 2500);
