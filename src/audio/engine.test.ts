@@ -5,6 +5,12 @@ class FakeNode {
   gain = { value: 1, setTargetAtTime() {} };
   threshold = { value: 0 };
   ratio = { value: 1 };
+  knee = { value: 0 };
+  attack = { value: 0 };
+  release = { value: 0 };
+  frequency = { value: 0 };
+  Q = { value: 0 };
+  type = '';
   buffer: unknown = null;
   connect<T>(n: T) {
     return n;
@@ -22,6 +28,7 @@ class FakeContext {
   createGain = () => new FakeNode();
   createDynamicsCompressor = () => new FakeNode();
   createConvolver = () => new FakeNode();
+  createBiquadFilter = () => new FakeNode();
   createBuffer = (_ch: number, len: number) => ({ getChannelData: () => new Float32Array(len) });
   getOutputTimestamp = () => ({ ...clock.out });
   resume = async () => {};

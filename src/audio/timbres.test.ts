@@ -120,8 +120,15 @@ describe('harp', () => {
       expect(gainAt(g, src.stopAt) / level).toBeLessThan(0.004);
       // the stop never runs past the end of the buffer, at any playbackRate
       expect(src.stopAt - 2).toBeLessThanOrEqual(src.buffer.duration / src.playbackRate.value);
-      expect(src.stopAt - 2).toBeGreaterThan(2.3);
+      // damped when the 0.5 s note ends, not left to ring for the whole buffer
+      expect(src.stopAt - 2).toBeCloseTo(0.85, 6);
     }
+    // a very long note is still released before the buffer runs out
+    const ctx = new Ctx(48000);
+    play('harp', ctx, 260, 2, 10, 0.55);
+    const src = ctx.bufSrcs[0];
+    expect(src.stopAt - 2).toBeLessThanOrEqual(src.buffer.duration / src.playbackRate.value);
+    expect(src.stopAt - 2).toBeGreaterThan(2.3);
   });
 
   it('reuses one buffer per semitone band', () => {

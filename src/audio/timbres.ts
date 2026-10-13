@@ -13,7 +13,7 @@ export const TIMBRES: { id: TimbreId; name: string; sustained: boolean }[] = [
 ];
 
 export interface VoiceArgs {
-  ctx: AudioContext;
+  ctx: BaseAudioContext;
   out: AudioNode;
   freq: number;
   t: number; // absolute AudioContext time
@@ -27,10 +27,17 @@ const env = (g: GainNode, t: number, peak: number, attack: number, decayTo: numb
   g.gain.setTargetAtTime(decayTo, t + attack, decay);
 };
 
-// Keep high notes from getting shrill and low notes from vanishing.
-const loudness = (freq: number) => Math.min(1.3, Math.max(0.55, Math.pow(262 / freq, 0.35)));
+// Struck and plucked voices used to ring on for seconds after the note's written length,
+// so melody notes smeared into each other. They are now damped when the note ends, like
+// lifting a finger off a key: RELEASE is the fade time constant (about 0.25 s to silence).
+const RELEASE = 0.07;
+const releaseAt = (t: number, dur: number) => t + Math.max(dur, 0.12);
+const damp = (g: GainNode, t: number, dur: number) => g.gain.setTargetAtTime(0, releaseAt(t, dur), RELEASE);
 
-function osc(ctx: AudioContext, type: OscillatorType, freq: number) {
+// Keep high notes from getting shrill and low notes from vanishing.
+const loudness = (freq: number) => Math.min(1.1, Math.max(0.55, Math.pow(262 / freq, 0.35)));
+
+function osc(ctx: BaseAudioContext, type: OscillatorType, freq: number) {
   const o = ctx.createOscillator();
   o.type = type;
   o.frequency.value = freq;
@@ -48,25 +55,26 @@ function fm(a: VoiceArgs, ratio: number, indexStart: number, indexEnd: number, i
   const g = ctx.createGain();
   const peak = 0.32 * vel * loudness(freq);
   env(g, t, peak, 0.004, 0.0001, ampDecay);
-  const end = t + Math.max(dur, ampDecay * 3);
-  g.gain.setTargetAtTime(0, t + Math.max(dur, 0.05) + ampDecay * 1.5, 0.15);
+  damp(g, t, dur);
+  const end = releaseAt(t, dur) + 0.6;
   car.connect(g).connect(out);
   car.start(t);
   mod.start(t);
-  car.stop(end + 0.6);
-  mod.stop(end + 0.6);
+  car.stop(end);
+  mod.stop(end);
 }
 
 function glass(a: VoiceArgs) {
   fm(a, 3.5, 1.6, 0.2, 0.25, 0.9);
   // soft octave shimmer
-  const { ctx, out, freq, t, vel } = a;
+  const { ctx, out, freq, t, dur, vel } = a;
   const o = osc(ctx, 'sine', freq * 2);
   const g = ctx.createGain();
   env(g, t, 0.06 * vel * loudness(freq), 0.003, 0.0001, 0.45);
+  damp(g, t, dur);
   o.connect(g).connect(out);
   o.start(t);
-  o.stop(t + 2.5);
+  o.stop(releaseAt(t, dur) + 0.6);
 }
 
 function epiano(a: VoiceArgs) {
@@ -82,7 +90,7 @@ function epiano(a: VoiceArgs) {
 }
 
 function musicbox(a: VoiceArgs) {
-  const { ctx, out, freq, t, vel } = a;
+  const { ctx, out, freq, t, dur, vel } = a;
   // glockenspiel-like inharmonic partials, fast-decaying uppers
   const partials: [number, number, number][] = [
     [1, 1, 1.1],
@@ -94,9 +102,10 @@ function musicbox(a: VoiceArgs) {
     const o = osc(ctx, 'sine', freq * ratio);
     const g = ctx.createGain();
     env(g, t, 0.28 * amp * vel * loudness(freq), 0.002, 0.0001, decay);
+    damp(g, t, dur);
     o.connect(g).connect(out);
     o.start(t);
-    o.stop(t + decay * 6 + 0.1);
+    o.stop(Math.min(t + decay * 6 + 0.1, releaseAt(t, dur) + 0.6));
   }
 }
 
@@ -107,7 +116,7 @@ function musicbox(a: VoiceArgs) {
 // LRU: each 2.5 s buffer is ~0.5 MB and would otherwise pile up over a long session.
 const HARP_CACHE_MAX = 32;
 const harpCache = new Map<string, { buf: AudioBuffer; f0: number }>();
-function harpBuffer(ctx: AudioContext, freq: number) {
+function harpBuffer(ctx: BaseAudioContext, freq: number) {
   const sr = ctx.sampleRate;
   const band = 440 * Math.pow(2, Math.round(12 * Math.log2(freq / 440)) / 12);
   const N = Math.max(3, Math.round(sr / band + 0.5));
@@ -146,7 +155,7 @@ function harpBuffer(ctx: AudioContext, freq: number) {
 }
 
 function harp(a: VoiceArgs) {
-  const { ctx, out, freq, t, vel } = a;
+  const { ctx, out, freq, t, dur, vel } = a;
   const { buf, f0 } = harpBuffer(ctx, freq);
   const src = ctx.createBufferSource();
   src.buffer = buf;
@@ -156,13 +165,14 @@ function harp(a: VoiceArgs) {
   lp.type = 'lowpass';
   lp.frequency.value = Math.min(9000, freq * 10);
   const g = ctx.createGain();
-  const level = 0.8 * vel * loudness(freq);
-  // The string is still ringing (around -30 dB) when the note ends, so fade it over 0.35 s
-  // (~50 dB) instead of cutting it; the end stays inside the buffer at any playbackRate.
-  const end = t + Math.min(2.45, buf.duration / rate - 0.02);
+  const level = 0.7 * vel * loudness(freq);
+  // Damp the string when the note ends (never cut it: a hard stop clicks), and always
+  // before the buffer runs out, whatever the playbackRate.
+  const rel = Math.min(releaseAt(t, dur), t + Math.min(2.45, buf.duration / rate - 0.02) - 0.35);
+  const end = rel + 0.35;
   g.gain.setValueAtTime(level, t);
-  g.gain.setValueAtTime(level, end - 0.35);
-  g.gain.setTargetAtTime(0, end - 0.35, 0.06);
+  g.gain.setValueAtTime(level, rel);
+  g.gain.setTargetAtTime(0, rel, 0.06);
   src.connect(lp).connect(g).connect(out);
   src.start(t);
   src.stop(end);

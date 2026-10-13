@@ -8,7 +8,7 @@ let master: GainNode;
 let dry: GainNode;
 let live: GainNode | null = null; // current phrase bus, so "stop" can cut it
 
-function impulse(c: AudioContext, seconds: number) {
+function impulse(c: BaseAudioContext, seconds: number) {
   const len = Math.floor(c.sampleRate * seconds);
   const buf = c.createBuffer(2, len, c.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
@@ -18,23 +18,47 @@ function impulse(c: AudioContext, seconds: number) {
   return buf;
 }
 
+/**
+ * voices -> input -> (dry + short reverb) -> HEADROOM -> limiter -> volume -> out.
+ * A cadence chord stacks four or five voices, each sized to sound full alone, so the sum
+ * peaks well above 1.0 and used to clip at the output. HEADROOM brings the loudest chord
+ * under full scale and the limiter only catches what is left; it sits before the volume
+ * control so turning the volume down can never push more into it.
+ */
+export const HEADROOM = 0.7;
+const MIN_LEAD = 0.06;
+export function buildChain(c: BaseAudioContext, volume: number): { input: GainNode; master: GainNode } {
+  const input = c.createGain();
+  const sum = c.createGain();
+  sum.gain.value = HEADROOM;
+  const verb = c.createConvolver();
+  verb.buffer = impulse(c, 1.1);
+  const wet = c.createGain();
+  wet.gain.value = 0.12;
+  input.connect(sum);
+  input.connect(verb).connect(wet).connect(sum);
+  // A phone speaker can't reproduce anything this low; the energy only makes it rattle.
+  const lowCut = c.createBiquadFilter();
+  lowCut.type = 'highpass';
+  lowCut.frequency.value = 85;
+  lowCut.Q.value = 0.7;
+  const limiter = c.createDynamicsCompressor();
+  limiter.threshold.value = -3;
+  limiter.knee.value = 0;
+  limiter.ratio.value = 20;
+  limiter.attack.value = 0.001;
+  limiter.release.value = 0.12;
+  const master = c.createGain();
+  master.gain.value = volume;
+  sum.connect(lowCut).connect(limiter).connect(master).connect(c.destination);
+  return { input, master };
+}
+
 /** Must be called from a user gesture the first time (mobile autoplay rules). */
 export function audio(): AudioContext {
   if (!ctx) {
     ctx = new AudioContext({ latencyHint: 'interactive' });
-    master = ctx.createGain();
-    master.gain.value = settings.value.volume;
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -14;
-    comp.ratio.value = 4;
-    master.connect(comp).connect(ctx.destination);
-    dry = ctx.createGain();
-    dry.connect(master);
-    const verb = ctx.createConvolver();
-    verb.buffer = impulse(ctx, 2.2);
-    const wet = ctx.createGain();
-    wet.gain.value = 0.22;
-    dry.connect(verb).connect(wet).connect(master);
+    ({ input: dry, master } = buildChain(ctx, settings.value.volume));
   }
   if (ctx.state === 'suspended') void ctx.resume();
   return ctx;
@@ -85,7 +109,10 @@ export function playEvents(
     live = c.createGain();
     live.connect(dry);
   }
-  const start = c.currentTime + (opts.delay ?? 0.08);
+  // Never schedule closer than MIN_LEAD: on a phone the audio thread runs a buffer or two
+  // ahead of currentTime, and a note whose start is already past begins mid-envelope with
+  // an audible click.
+  const start = c.currentTime + Math.max(opts.delay ?? 0.08, MIN_LEAD);
   let end = start;
   for (const e of events) {
     const voice = e.sustain && opts.sustainTimbre ? opts.sustainTimbre : timbre;

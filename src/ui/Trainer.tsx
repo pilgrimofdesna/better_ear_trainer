@@ -69,6 +69,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     last: null as { trialId: Promise<number>; sessionId: number; rec: TrialRec; voided: boolean } | null,
     timers: [] as number[], // phase timers of the current playback
     advance: 0, // pending auto-advance to the next question
+    glitch: false, // sound problem reported during the current question
     // handlers read these, not the render's copies, so a tap landing before a re-render
     // (e.g. right after 다음 or the auto-advance) can't act on the previous question's state
     phase: 'loading' as Phase,
@@ -206,6 +207,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     st.probes = 0;
     st.postReplays = 0;
     st.postContextReplays = 0;
+    st.glitch = false;
     st.tPresented = wall();
     setQ(question);
     setInputs([]);
@@ -266,6 +268,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
       probes: 0, // listening after the answer goes into a followup record
       melodyKeyRank: question.melodyKeyRank,
       melodyAttempts: question.melodyAttempts,
+      ...(st.glitch ? { glitch: true } : {}),
     };
     // save right away: from here the page can be closed at any moment
     const trialId = addTrial(rec);
@@ -380,6 +383,20 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     window.setTimeout(() => setNotice(''), 2500);
   }
 
+  /** "The sound just broke up": tag the question (or the answered trial) so the log shows which notes do it. */
+  function reportGlitch() {
+    const st = r.current;
+    if (st.asking) st.glitch = true;
+    else if (st.last) {
+      const last = st.last;
+      last.trialId
+        .then((trialId) => addFollowup({ trialId, sessionId: last.sessionId, probes: 0, postReplays: 0, postContextReplays: 0, tLeave: wall(), glitch: true }))
+        .catch((e) => console.error('report not saved', e));
+    } else return;
+    setNotice('소리 깨짐을 기록했어요');
+    window.setTimeout(() => setNotice(''), 2500);
+  }
+
   /** Dictation feedback: play the user's answer in the melody's own registers, or the melody. */
   function playLine(which: 'answer' | 'target') {
     const st = r.current;
@@ -448,9 +465,15 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
           <b>{tally.n}</b> 문제 · <b>{acc}%</b> · 연속 <b>{tally.streak}</b>
         </span>
       </div>
-      {(r.current.last && !r.current.last.voided) || notice ? (
+      {q ? (
         <div class="spread small">
-          <span class="muted">{notice}</span>
+          {notice ? (
+            <span class="muted">{notice}</span>
+          ) : (
+            <button class="link" onClick={reportGlitch}>
+              소리가 깨졌어요
+            </button>
+          )}
           {r.current.last && !r.current.last.voided && (
             <button class="link" onClick={withdrawLast}>
               방금 기록 지우기

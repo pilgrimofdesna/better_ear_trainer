@@ -5,7 +5,7 @@ import type { Mode } from '../music/theory';
 import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 
 export type Exercise = 'single' | 'dictation';
 export type Selection = 'random' | 'biased';
@@ -69,6 +69,7 @@ export interface TrialRec {
   probes: number; // buttons auditioned after answering
   melodyKeyRank?: number;
   melodyAttempts?: number;
+  glitch?: boolean; // the user reported distorted or crackling sound while this question played
 }
 
 /** Listening after the answer, written when the user leaves the question. */
@@ -83,6 +84,7 @@ export interface FollowupRec {
   // the user withdrew this trial ("방금 기록 지우기"): kept in the log and backups,
   // left out of every analysis
   voided?: boolean;
+  glitch?: boolean; // sound problem reported after answering (resolution, replays, auditions)
 }
 
 export interface ArchiveRec {
