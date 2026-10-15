@@ -91,13 +91,17 @@ function epiano(a: VoiceArgs) {
 
 function musicbox(a: VoiceArgs) {
   const { ctx, out, freq, t, dur, vel } = a;
-  // glockenspiel-like inharmonic partials, fast-decaying uppers
+  // glockenspiel-like inharmonic partials, fast-decaying uppers. Below ~260 Hz this was
+  // almost a pure sine, which a phone speaker barely plays: two low notes a semitone apart
+  // could sound the same. Low notes get strong exact 2x/4x partials (pitch unchanged).
+  const k = Math.min(1, Math.max(0, (260 - freq) / 130));
   const partials: [number, number, number][] = [
     [1, 1, 1.1],
-    [2.0, 0.25, 0.5],
+    [2.0, 0.25 + 0.55 * k, 0.5 + 0.4 * k],
     [3.01, 0.12, 0.35],
     [5.4, 0.05, 0.15],
   ];
+  if (k > 0) partials.push([4.0, 0.3 * k, 0.4]);
   for (const [ratio, amp, decay] of partials) {
     const o = osc(ctx, 'sine', freq * ratio);
     const g = ctx.createGain();
