@@ -186,17 +186,20 @@ function pad(a: VoiceArgs) {
   const { ctx, out, freq, t, dur, vel } = a;
   const lp = ctx.createBiquadFilter();
   lp.type = 'lowpass';
-  lp.frequency.value = Math.min(2400, freq * 4);
+  // low notes keep enough harmonics above the speaker's range to carry their pitch
+  lp.frequency.value = Math.min(2400, Math.max(700, freq * 4));
   lp.Q.value = 0.4;
   const g = ctx.createGain();
-  const peak = 0.12 * vel * loudness(freq);
+  const peak = 0.12 * vel * loudness(freq) * (freq < 220 ? 1.7 : 1); // one voice instead of three below 220 Hz
   g.gain.setValueAtTime(0, t);
   g.gain.linearRampToValueAtTime(peak, t + 0.18);
   g.gain.setValueAtTime(peak, t + Math.max(dur, 0.2));
   g.gain.setTargetAtTime(0, t + Math.max(dur, 0.2), 0.25);
   lp.connect(g).connect(out);
-  // symmetric chorus keeps the perceived pitch centre exact
-  for (const cents of [-5, 0, 5]) {
+  // Symmetric chorus keeps the perceived pitch centre exact, but on low notes its slow
+  // phasing (about 1 s at 90 Hz) makes harmonics swell and fade in turn, which a phone
+  // speaker (no fundamental) hears as the pitch bending. Below 220 Hz: one voice.
+  for (const cents of freq < 220 ? [0] : [-5, 0, 5]) {
     const o = osc(ctx, 'sawtooth', freq);
     o.detune.value = cents;
     o.connect(lp);
