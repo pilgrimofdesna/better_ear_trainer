@@ -5,7 +5,7 @@ import type { Mode } from '../music/theory';
 import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
 
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.5.0';
 
 export type Exercise = 'single' | 'dictation';
 export type Selection = 'random' | 'biased';
@@ -18,6 +18,7 @@ export interface SessionRec {
   settings: unknown; // full snapshot of the settings used
   appVersion: string;
   userAgent: string;
+  audio?: unknown; // audio path at session start (latencies, context state), since v0.5
 }
 
 export interface TrialRec {
@@ -70,6 +71,7 @@ export interface TrialRec {
   melodyKeyRank?: number;
   melodyAttempts?: number;
   glitch?: boolean; // the user reported distorted or crackling sound while this question played
+  glitchInfo?: unknown; // audio path and what was playing when reported
 }
 
 /** Listening after the answer, written when the user leaves the question. */
@@ -85,6 +87,7 @@ export interface FollowupRec {
   // left out of every analysis
   voided?: boolean;
   glitch?: boolean; // sound problem reported after answering (resolution, replays, auditions)
+  glitchInfo?: unknown;
 }
 
 export interface ArchiveRec {

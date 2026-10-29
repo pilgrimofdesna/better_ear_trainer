@@ -37,10 +37,12 @@ export function buildChain(c: BaseAudioContext, volume: number): { input: GainNo
   wet.gain.value = 0.12;
   input.connect(sum);
   input.connect(verb).connect(wet).connect(sum);
-  // A phone speaker can't reproduce anything this low; the energy only makes it rattle.
+  // Nothing useful lives below here.
   const lowCut = c.createBiquadFilter();
   lowCut.type = 'highpass';
-  lowCut.frequency.value = 85;
+  // 40 Hz: removes only subsonic energy. (85 Hz was tuned for the phone speaker, but practice
+  // happens almost entirely on earbuds, which play these lows.)
+  lowCut.frequency.value = 40;
   lowCut.Q.value = 0.7;
   const limiter = c.createDynamicsCompressor();
   limiter.threshold.value = -3;
@@ -57,7 +59,9 @@ export function buildChain(c: BaseAudioContext, volume: number): { input: GainNo
 /** Must be called from a user gesture the first time (mobile autoplay rules). */
 export function audio(): AudioContext {
   if (!ctx) {
-    ctx = new AudioContext({ latencyHint: 'interactive' });
+    // 'playback' asks for larger, steadier buffers: a little more latency (scheduling below
+    // covers it), fewer underruns, which matter more over Bluetooth earbuds
+    ctx = new AudioContext({ latencyHint: 'playback' });
     ({ input: dry, master } = buildChain(ctx, settings.value.volume));
   }
   if (ctx.state === 'suspended') void ctx.resume();
@@ -89,6 +93,28 @@ export interface PlayResult {
 }
 
 /** Fade out whatever phrase is playing (e.g. when the user replays or moves on). */
+let lastSoundEnd = 0; // epoch ms when the last scheduled phrase stops sounding
+
+export interface AudioDiag {
+  outputLatency: number | null;
+  baseLatency: number | null;
+  state: string;
+  visibility: string;
+  sinceLastSoundMs: number | null;
+}
+
+/** Snapshot of the audio path for the log (session start, sound-glitch reports). */
+export function audioDiag(): AudioDiag {
+  const c = ctx;
+  return {
+    outputLatency: c?.outputLatency ?? null,
+    baseLatency: c?.baseLatency ?? null,
+    state: c?.state ?? 'none',
+    visibility: document.visibilityState,
+    sinceLastSoundMs: lastSoundEnd ? Math.max(0, Date.now() - lastSoundEnd) : null,
+  };
+}
+
 export function stopAll() {
   if (!ctx || !live) return;
   const g = live;
@@ -112,13 +138,18 @@ export function playEvents(
   // Never schedule closer than MIN_LEAD: on a phone the audio thread runs a buffer or two
   // ahead of currentTime, and a note whose start is already past begins mid-envelope with
   // an audible click.
-  const start = c.currentTime + Math.max(opts.delay ?? 0.08, MIN_LEAD);
+  const lead = Math.max(MIN_LEAD, (c.baseLatency || 0) + (c.outputLatency || 0) + 0.02);
+  // Bluetooth earbuds may let the stream sleep after a few seconds of silence and clip the
+  // start when it wakes, so after a pause a new phrase starts a little later.
+  const wake = !opts.keep && lastSoundEnd && Date.now() - lastSoundEnd > 5000 ? 0.25 : 0;
+  const start = c.currentTime + Math.max(opts.delay ?? 0.08, lead) + wake;
   let end = start;
   for (const e of events) {
     const voice = e.sustain && opts.sustainTimbre ? opts.sustainTimbre : timbre;
     VOICES[voice]({ ctx: c, out: live, freq: freqOf(tonicHz, e.semi), t: start + e.t, dur: e.dur, vel: e.vel });
     end = Math.max(end, start + e.t + e.dur);
   }
+  lastSoundEnd = Math.max(lastSoundEnd, Date.now() + (end - c.currentTime) * 1000);
   return { start, end };
 }
 

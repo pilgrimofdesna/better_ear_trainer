@@ -3,7 +3,7 @@ import { go } from './App';
 import { DegreePad, type PadMark } from './DegreePad';
 import { skyFlash } from './sky';
 import { settings } from '../settings';
-import { audio, playEvents, stopAll, wallClock, setVolume } from '../audio/engine';
+import { audio, audioDiag, playEvents, stopAll, wallClock, setVolume } from '../audio/engine';
 import { buildQuestion, noPresentation, notePlayback, type Question, type Reference } from '../session/question';
 import { BlockSchedule, SELECTION_RECENCY, WeaknessModel, withHints } from '../adaptive/model';
 import { addFollowup, addTrial, allTrials, db, endSession, startSession, voidTrial, type Exercise, type TrialRec } from '../data/db';
@@ -70,6 +70,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     timers: [] as number[], // phase timers of the current playback
     advance: 0, // pending auto-advance to the next question
     glitch: false, // sound problem reported during the current question
+    glitchInfo: null as unknown,
     // handlers read these, not the render's copies, so a tap landing before a re-render
     // (e.g. right after 다음 or the auto-advance) can't act on the previous question's state
     phase: 'loading' as Phase,
@@ -129,6 +130,11 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     setVolume(settings.value.volume);
     // storage can be blocked (private mode, sandboxed frame); training still works without it
     r.current.sessionId = startSession(exercise, settings.value).catch(() => -1);
+    void r.current.sessionId
+      .then(async (id) => {
+        if (id > 0) await db.sessions.update(id, { audio: audioDiag() });
+      })
+      .catch(() => {});
     Promise.all([allTrials(), db.sessions.toArray().catch(() => [])])
       .then(([ts, ss]) => {
         r.current.history = withHints(ts, ss).filter((t) => t.exercise === exercise);
@@ -208,6 +214,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     st.postReplays = 0;
     st.postContextReplays = 0;
     st.glitch = false;
+    st.glitchInfo = null;
     st.tPresented = wall();
     setQ(question);
     setInputs([]);
@@ -268,7 +275,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
       probes: 0, // listening after the answer goes into a followup record
       melodyKeyRank: question.melodyKeyRank,
       melodyAttempts: question.melodyAttempts,
-      ...(st.glitch ? { glitch: true } : {}),
+      ...(st.glitch ? { glitch: true, glitchInfo: st.glitchInfo } : {}),
     };
     // save right away: from here the page can be closed at any moment
     const trialId = addTrial(rec);
@@ -386,11 +393,16 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
   /** "The sound just broke up": tag the question (or the answered trial) so the log shows which notes do it. */
   function reportGlitch() {
     const st = r.current;
-    if (st.asking) st.glitch = true;
-    else if (st.last) {
+    const now = wall();
+    const playing = st.phase === 'context' ? 'context' : st.phase === 'listening' ? 'question' : st.phase === 'feedback' ? 'feedback' : 'none';
+    const glitchInfo = { ...audioDiag(), playing, phase: st.phase, at: now };
+    if (st.asking) {
+      st.glitch = true;
+      st.glitchInfo = glitchInfo;
+    } else if (st.last) {
       const last = st.last;
       last.trialId
-        .then((trialId) => addFollowup({ trialId, sessionId: last.sessionId, probes: 0, postReplays: 0, postContextReplays: 0, tLeave: wall(), glitch: true }))
+        .then((trialId) => addFollowup({ trialId, sessionId: last.sessionId, probes: 0, postReplays: 0, postContextReplays: 0, tLeave: now, glitch: true, glitchInfo }))
         .catch((e) => console.error('report not saved', e));
     } else return;
     setNotice('소리 깨짐을 기록했어요');
