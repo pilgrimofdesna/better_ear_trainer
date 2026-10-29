@@ -1,3 +1,5 @@
+import { settings } from '../settings';
+
 // Synthesized voices. Every voice takes an exact frequency, so any real-valued pitch
 // (continuous tonic detune) sounds identical in quality. No samples are needed.
 
@@ -247,7 +249,9 @@ function flute(a: VoiceArgs) {
   lfo.connect(lg);
   lg.connect(o1.frequency);
   o1.connect(g);
-  // breath
+  // Breath: a filtered noise layer. Through ANC earbuds it read as hiss mixed into a clean
+  // tone, so it is off unless chosen in settings, and much quieter when on.
+  const breath = settings.value.fluteBreath ? 0.015 : 0;
   if (!noiseBuf) {
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
@@ -261,10 +265,10 @@ function flute(a: VoiceArgs) {
   bp.frequency.value = freq * 2;
   bp.Q.value = 2;
   const ng = ctx.createGain();
-  ng.gain.value = 0.05;
+  ng.gain.value = breath;
   n.connect(bp).connect(ng).connect(g);
   const end = t + dur + 0.6;
-  for (const s of [o1, ...uppers, lfo, n]) {
+  for (const s of breath ? [o1, ...uppers, lfo, n] : [o1, ...uppers, lfo]) {
     s.start(t);
     s.stop(end);
   }

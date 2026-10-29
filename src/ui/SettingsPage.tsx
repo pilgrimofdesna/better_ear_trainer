@@ -224,6 +224,10 @@ export function SettingsPage() {
           </select>
         </label>
         <label class="field">
+          <span>플루트 숨소리</span>
+          <input type="checkbox" checked={!!s.fluteBreath} onChange={() => patch((x) => (x.fluteBreath = !x.fluteBreath))} />
+        </label>
+        <label class="field">
           <span>정답이면 자동으로 다음 문제</span>
           <input type="checkbox" checked={s.autoNext} onChange={() => patch((x) => (x.autoNext = !x.autoNext))} />
         </label>

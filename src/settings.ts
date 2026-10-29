@@ -22,6 +22,7 @@ export interface Settings {
   smallLabel: LabelKind | 'none'; // small text under it
   autoNext: boolean;
   volume: number;
+  fluteBreath: boolean; // breath noise in the soft flute (off since v0.6)
 }
 
 export const DEFAULTS: Settings = {
@@ -37,6 +38,7 @@ export const DEFAULTS: Settings = {
   smallLabel: 'movable0',
   autoNext: true,
   volume: 0.9,
+  fluteBreath: false,
 };
 
 const KEY = 'stellar-ear.settings.v1';
