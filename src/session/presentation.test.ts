@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DRONE_FADE_QUESTIONS, droneLevelAt, noPresentation, notePlayback } from './question';
+import { DRONE_FADE_QUESTIONS, buildQuestion, droneLevelAt, noPresentation, notePlayback } from './question';
+import { WeaknessModel } from '../adaptive/model';
+import { DEFAULTS } from '../settings';
+import { pc } from '../music/theory';
 
 const T = 1_700_000_000_000;
 
@@ -50,5 +53,56 @@ describe('session drone level', () => {
     expect(droneLevelAt(0.5, true, DRONE_FADE_QUESTIONS / 2)).toBeCloseTo(0.25);
     expect(droneLevelAt(0.5, true, DRONE_FADE_QUESTIONS)).toBe(0);
     expect(droneLevelAt(0.5, true, DRONE_FADE_QUESTIONS + 5)).toBe(0);
+  });
+});
+
+describe('drone questions', () => {
+  const build = (exercise: 'single' | 'dictation', drone: boolean, droneMix: boolean, preset: 'diatonic' | 'chromatic' = 'diatonic') =>
+    buildQuestion({
+      exercise,
+      s: {
+        ...DEFAULTS,
+        single: { ...DEFAULTS.single, drone, droneMix, preset },
+        dictation: { ...DEFAULTS.dictation, drone, droneMix, preset },
+      },
+      slot: { selection: 'random', blockPos: 0, pairPos: 0 },
+      model: new WeaknessModel(),
+      index: 0,
+      prevRef: null,
+      prevTargetPc: null,
+    });
+
+  for (const exercise of ['single', 'dictation'] as const) {
+    it(exercise + ': never asks or offers do over a drone', () => {
+      for (const preset of ['diatonic', 'chromatic'] as const) {
+        for (let i = 0; i < 150; i++) {
+          const q = build(exercise, true, false, preset);
+          expect(q.drone).toBe(true);
+          expect(q.choiceSet).not.toContain(0);
+          expect(q.target.map(pc)).not.toContain(0);
+        }
+      }
+    });
+
+    it(exercise + ': random mix gives both kinds, and do only without the drone', () => {
+      let on = 0;
+      let doWithoutDrone = 0;
+      for (let i = 0; i < 400; i++) {
+        const q = build(exercise, false, true);
+        if (q.drone) {
+          on++;
+          expect(q.target.map(pc)).not.toContain(0);
+        } else if (q.target.map(pc).includes(0)) doWithoutDrone++;
+      }
+      expect(on).toBeGreaterThan(140);
+      expect(on).toBeLessThan(260);
+      expect(doWithoutDrone).toBeGreaterThan(0);
+    });
+  }
+
+  it('off means no drone and do stays in', () => {
+    const q = build('single', false, false);
+    expect(q.drone).toBe(false);
+    expect(q.choiceSet).toContain(0);
   });
 });

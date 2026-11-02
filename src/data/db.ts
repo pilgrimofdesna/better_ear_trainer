@@ -5,7 +5,7 @@ import type { Mode } from '../music/theory';
 import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
 
-export const APP_VERSION = '0.7.0';
+export const APP_VERSION = '0.8.0';
 
 export type Exercise = 'single' | 'dictation';
 export type Selection = 'random' | 'biased';

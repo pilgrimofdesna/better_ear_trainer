@@ -37,19 +37,33 @@ function ExerciseOptions({ which }: { which: 'single' | 'dictation' }) {
             {m.name}
           </button>
         ))}
-        {which === 'single' && (
-          <button class={`chip ${settings.value.single.drone ? 'on' : ''}`} onClick={() => patch((s) => (s.single.drone = !s.single.drone))}>
-            드론 위에서
-          </button>
-        )}
       </div>
-      {which === 'dictation' && (
-        <div class="row">
-          <button class={`chip ${settings.value.dictation.drone ? 'on' : ''}`} onClick={() => patch((s) => (s.dictation.drone = !s.dictation.drone))}>
-            드론 깔기
-          </button>
-        </div>
-      )}
+      <div class="row">
+        <span class="muted small">드론</span>
+        {(
+          [
+            ['off', '끔'],
+            ['always', '항상'],
+            ['mix', '랜덤 섞기'],
+          ] as const
+        ).map(([id, name]) => {
+          const cur = settings.value[which];
+          const mode = cur.drone ? 'always' : cur.droneMix ? 'mix' : 'off';
+          return (
+            <button
+              class={`chip ${mode === id ? 'on' : ''}`}
+              onClick={() =>
+                patch((s) => {
+                  s[which].drone = id === 'always';
+                  s[which].droneMix = id === 'mix';
+                })
+              }
+            >
+              {name}
+            </button>
+          );
+        })}
+      </div>
       {which === 'dictation' && (
         <div class="row">
           <span class="muted small">음 개수</span>

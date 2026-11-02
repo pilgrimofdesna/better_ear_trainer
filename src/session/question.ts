@@ -42,6 +42,9 @@ export function newReference(modes: Mode[], detune: boolean): Reference {
   return { mode: pick(modes.length ? modes : (['major'] as Mode[])), tonicPc, detuneCents, tonicHz };
 }
 
+/** Share of questions with a drone in "섞기" mode: half gives the best with/without comparison. */
+export const DRONE_MIX_SHARE = 0.5;
+
 /** Questions over which a fading drone goes from its set level to silence. */
 export const DRONE_FADE_QUESTIONS = 30;
 
@@ -65,7 +68,15 @@ export function buildQuestion(a: BuildArgs): Question {
   const ex = a.exercise === 'single' ? s.single : s.dictation;
   const withContext = !a.prevRef || a.index % Math.max(1, s.contextEvery) === 0;
   const ref = withContext ? newReference(ex.modes, s.detune) : a.prevRef!;
-  const pool = presetDegrees(ex.preset, ref.mode, ex.custom);
+  // Drone: always, or drawn per question (independent of the random/biased slot, so the
+  // with/without comparison stays fair). The drone is do, so do isn't asked over it.
+  const wantDrone = ex.drone || (ex.droneMix && Math.random() < DRONE_MIX_SHARE);
+  const droneLevel =
+    a.exercise === 'dictation' && wantDrone ? droneLevelAt(s.dictation.droneLevel, s.dictation.droneFade, a.index) : 0;
+  const droneOn = a.exercise === 'single' ? wantDrone : droneLevel > 0;
+  const degrees = presetDegrees(ex.preset, ref.mode, ex.custom);
+  const withoutDo = degrees.filter((p) => p !== 0);
+  const pool = droneOn && withoutDo.length ? withoutDo : degrees;
   const timbres: TimbreId[] = s.timbres.length ? s.timbres : ['glass'];
   let timbre = pick(timbres);
   const contextTimbre = pick(timbres);
@@ -97,7 +108,7 @@ export function buildQuestion(a: BuildArgs): Question {
       context,
       contextTimbre,
       timbre,
-      drone: s.single.drone,
+      drone: droneOn,
       target,
       registerOctave: oct,
       noteDur: uniform(0.9, 1.3),
@@ -110,7 +121,6 @@ export function buildQuestion(a: BuildArgs): Question {
     return q;
   }
 
-  const droneLevel = s.dictation.drone ? droneLevelAt(s.dictation.droneLevel, s.dictation.droneFade, a.index) : 0;
   const length = s.dictation.length;
   const opts = { mode: ref.mode, length, pool, maxLeap: s.dictation.maxLeap };
   let melody;
@@ -139,7 +149,7 @@ export function buildQuestion(a: BuildArgs): Question {
     context,
     contextTimbre,
     timbre,
-    drone: droneLevel > 0,
+    drone: droneOn,
     droneLevel,
     target: melody.semis,
     registerOctave: Math.floor(melody.semis[0] / 12),

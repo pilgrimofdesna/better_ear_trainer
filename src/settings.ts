@@ -10,12 +10,13 @@ export interface ExerciseSettings {
 }
 
 export interface Settings {
-  single: ExerciseSettings & { octaves: number[]; drone: boolean };
+  single: ExerciseSettings & { octaves: number[]; drone: boolean; droneMix: boolean };
   dictation: ExerciseSettings & {
     length: number;
     maxLeap: number;
     firstHint: boolean;
     drone: boolean; // tonic keeps sounding under the whole question
+    droneMix: boolean; // a random half of the questions get the drone
     droneLevel: number; // 0..1
     droneFade: boolean; // fade it out over the session
   };
@@ -33,8 +34,8 @@ export interface Settings {
 }
 
 export const DEFAULTS: Settings = {
-  single: { preset: 'diatonic', custom: [], modes: ['major'], octaves: [-1, 0, 1], drone: false },
-  dictation: { preset: 'diatonic', custom: [], modes: ['major'], length: 4, maxLeap: 7, firstHint: false, drone: false, droneLevel: 0.5, droneFade: false },
+  single: { preset: 'diatonic', custom: [], modes: ['major'], octaves: [-1, 0, 1], drone: false, droneMix: false },
+  dictation: { preset: 'diatonic', custom: [], modes: ['major'], length: 4, maxLeap: 7, firstHint: false, drone: false, droneMix: false, droneLevel: 0.5, droneFade: false },
   contextEvery: 1,
   contextKinds: ['cadence', 'drone', 'scale', 'arpeggio'],
   timbres: ['glass', 'epiano', 'musicbox', 'harp', 'flute'],
