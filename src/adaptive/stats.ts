@@ -201,6 +201,7 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     register: group((t) => `${t.registerOctave >= 0 ? '+' : ''}${t.registerOctave} 옥타브`, (t) => t.registerOctave),
     timbre: group((t) => t.timbre),
     context: group((t) => (t.contextPlayed ? (t.contextKind ?? '?') : '맥락 없음')),
+    drone: group((t) => (t.drone ? '드론 있음' : '드론 없음')),
   };
 
   // ---- sequential effects (one-step memory assumption) ----

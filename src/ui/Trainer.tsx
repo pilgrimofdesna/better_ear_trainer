@@ -3,7 +3,7 @@ import { go } from './App';
 import { DegreePad, type PadMark } from './DegreePad';
 import { skyFlash } from './sky';
 import { settings } from '../settings';
-import { audio, audioDiag, playEvents, stopAll, wallClock, setVolume } from '../audio/engine';
+import { audio, audioDiag, playEvents, setDrone, stopAll, wallClock, setVolume } from '../audio/engine';
 import { buildQuestion, noPresentation, notePlayback, type Question, type Reference } from '../session/question';
 import { BlockSchedule, SELECTION_RECENCY, WeaknessModel, withHints } from '../adaptive/model';
 import { addFollowup, addTrial, allTrials, db, endSession, startSession, voidTrial, type Exercise, type TrialRec } from '../data/db';
@@ -71,6 +71,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     advance: 0, // pending auto-advance to the next question
     glitch: false, // sound problem reported during the current question
     glitchInfo: null as unknown,
+    droneOn: null as { hz: number; level: number } | null,
     // handlers read these, not the render's copies, so a tap landing before a re-render
     // (e.g. right after 다음 or the auto-advance) can't act on the previous question's state
     phase: 'loading' as Phase,
@@ -149,7 +150,10 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
       closeSession();
     };
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') onHide();
+      if (document.visibilityState === 'hidden') {
+        setDrone(null); // never keep droning from a background tab
+        onHide();
+      } else if (r.current.droneOn) setDrone(r.current.droneOn.hz, r.current.droneOn.level);
     };
     document.addEventListener('visibilitychange', onVisibility);
     addEventListener('pagehide', onHide);
@@ -159,6 +163,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
       clearTimers();
       cancelAdvance();
       stopAll();
+      setDrone(null);
       writeFollowup(true);
       closeSession();
     };
@@ -206,6 +211,10 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     st.contextPlayed = !!question.context;
     if (question.context) st.lastContext = question.context;
     st.prevRef = question;
+    if (exercise === 'dictation') {
+      st.droneOn = question.droneLevel ? { hz: question.tonicHz, level: question.droneLevel } : null;
+      setDrone(st.droneOn?.hz ?? null, st.droneOn?.level ?? 0);
+    }
     st.pres = noPresentation();
     st.tInputs = [];
     st.replays = 0;
@@ -243,6 +252,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
       contextLabel: st.contextPlayed ? question.context?.label : undefined,
       contextTopNote: st.contextPlayed ? question.context?.topNote : undefined,
       drone: question.drone,
+      ...(question.droneLevel ? { droneLevel: question.droneLevel } : {}),
       tonicPc: question.tonicPc,
       detuneCents: question.detuneCents,
       tonicHz: question.tonicHz,

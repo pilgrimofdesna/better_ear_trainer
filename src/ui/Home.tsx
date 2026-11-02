@@ -45,6 +45,13 @@ function ExerciseOptions({ which }: { which: 'single' | 'dictation' }) {
       </div>
       {which === 'dictation' && (
         <div class="row">
+          <button class={`chip ${settings.value.dictation.drone ? 'on' : ''}`} onClick={() => patch((s) => (s.dictation.drone = !s.dictation.drone))}>
+            드론 깔기
+          </button>
+        </div>
+      )}
+      {which === 'dictation' && (
+        <div class="row">
           <span class="muted small">음 개수</span>
           {[2, 3, 4, 5, 6, 8].map((n) => (
             <button class={`chip ${settings.value.dictation.length === n ? 'on' : ''}`} onClick={() => patch((s) => (s.dictation.length = n))}>

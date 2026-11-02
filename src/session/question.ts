@@ -22,6 +22,7 @@ export interface Question extends Reference {
   contextTimbre: TimbreId;
   timbre: TimbreId;
   drone: boolean;
+  droneLevel?: number; // dictation: level of the sustained tonic for this question
   target: number[];
   registerOctave: number;
   noteDur: number;
@@ -39,6 +40,14 @@ export function newReference(modes: Mode[], detune: boolean): Reference {
   // tonic lives between about B2 and C4; the target register is randomized separately
   const tonicHz = midiToHz(48 + tonicPc + detuneCents / 100);
   return { mode: pick(modes.length ? modes : (['major'] as Mode[])), tonicPc, detuneCents, tonicHz };
+}
+
+/** Questions over which a fading drone goes from its set level to silence. */
+export const DRONE_FADE_QUESTIONS = 30;
+
+export function droneLevelAt(level: number, fade: boolean, index: number): number {
+  if (!fade) return level;
+  return level * Math.max(0, 1 - index / DRONE_FADE_QUESTIONS);
 }
 
 export interface BuildArgs {
@@ -101,6 +110,7 @@ export function buildQuestion(a: BuildArgs): Question {
     return q;
   }
 
+  const droneLevel = s.dictation.drone ? droneLevelAt(s.dictation.droneLevel, s.dictation.droneFade, a.index) : 0;
   const length = s.dictation.length;
   const opts = { mode: ref.mode, length, pool, maxLeap: s.dictation.maxLeap };
   let melody;
@@ -129,7 +139,8 @@ export function buildQuestion(a: BuildArgs): Question {
     context,
     contextTimbre,
     timbre,
-    drone: false,
+    drone: droneLevel > 0,
+    droneLevel,
     target: melody.semis,
     registerOctave: Math.floor(melody.semis[0] / 12),
     noteDur: uniform(0.45, 0.7),

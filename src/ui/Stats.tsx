@@ -285,6 +285,8 @@ export function Stats() {
             <Bars rows={a.conditions.timbre.map((x) => ({ ...x, k: timbreName(x.k) }))} />
             <h3>맥락 종류</h3>
             <Bars rows={a.conditions.context.map((x) => ({ ...x, k: CONTEXT_NAMES[x.k] ?? x.k }))} />
+            <h3>드론</h3>
+            <Bars rows={a.conditions.drone} />
           </div>
 
           <div class="card">

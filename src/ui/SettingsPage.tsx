@@ -232,6 +232,24 @@ export function SettingsPage() {
           <input type="checkbox" checked={s.autoNext} onChange={() => patch((x) => (x.autoNext = !x.autoNext))} />
         </label>
         <label class="field">
+          <span>딕테이션 드론 음량</span>
+          <input
+            type="range"
+            min="0.1"
+            max="1"
+            step="0.05"
+            value={s.dictation.droneLevel}
+            onInput={(e) => {
+              const v = +(e.target as HTMLInputElement).value;
+              patch((x) => (x.dictation.droneLevel = v));
+            }}
+          />
+        </label>
+        <label class="field">
+          <span>드론을 세션 동안 점점 줄이기 (30문제에 걸쳐)</span>
+          <input type="checkbox" checked={s.dictation.droneFade} onChange={() => patch((x) => (x.dictation.droneFade = !x.dictation.droneFade))} />
+        </label>
+        <label class="field">
           <span>딕테이션 첫 음 힌트</span>
           <input type="checkbox" checked={s.dictation.firstHint} onChange={() => patch((x) => (x.dictation.firstHint = !x.dictation.firstHint))} />
         </label>

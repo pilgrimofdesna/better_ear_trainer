@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { noPresentation, notePlayback } from './question';
+import { DRONE_FADE_QUESTIONS, droneLevelAt, noPresentation, notePlayback } from './question';
 
 const T = 1_700_000_000_000;
 
@@ -40,5 +40,15 @@ describe('notePlayback', () => {
     const copy = structuredClone(p0);
     notePlayback(p0, T + 500, T + 600, T + 700);
     expect(p0).toEqual(copy);
+  });
+});
+
+describe('session drone level', () => {
+  it('stays put, or fades to silence over the session', () => {
+    expect(droneLevelAt(0.5, false, 100)).toBe(0.5);
+    expect(droneLevelAt(0.5, true, 0)).toBe(0.5);
+    expect(droneLevelAt(0.5, true, DRONE_FADE_QUESTIONS / 2)).toBeCloseTo(0.25);
+    expect(droneLevelAt(0.5, true, DRONE_FADE_QUESTIONS)).toBe(0);
+    expect(droneLevelAt(0.5, true, DRONE_FADE_QUESTIONS + 5)).toBe(0);
   });
 });

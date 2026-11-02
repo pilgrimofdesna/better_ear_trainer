@@ -5,7 +5,7 @@ import type { Mode } from '../music/theory';
 import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
 
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.7.0';
 
 export type Exercise = 'single' | 'dictation';
 export type Selection = 'random' | 'biased';
@@ -34,7 +34,8 @@ export interface TrialRec {
   contextKind?: ContextKind;
   contextLabel?: string;
   contextTopNote?: number;
-  drone: boolean;
+  drone: boolean; // a tonic drone sounded under the target
+  droneLevel?: number; // dictation session drone: its level for this question (0..1)
   tonicPc: number; // 0 = C
   detuneCents: number; // real-valued offset of the whole reference
   tonicHz: number;

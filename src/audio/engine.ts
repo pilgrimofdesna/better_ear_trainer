@@ -92,6 +92,53 @@ export interface PlayResult {
   end: number;
 }
 
+// ---- session drone: a tonic that keeps sounding under questions and answers ----
+let drone: { hz: number; gain: GainNode; oscs: OscillatorNode[] } | null = null;
+const DRONE_PEAK = 0.3; // at level 1; roughly a melody note before the output headroom
+
+/**
+ * Hold the tonic at exactly `hz` (so it follows the question's detune) at `level` 0..1, or
+ * stop with null. It has its own bus, so stopAll() and replays leave it sounding. Sines at
+ * exact octaves: nothing detuned, so it can't beat or seem to bend.
+ */
+export function setDrone(hz: number | null, level = 0) {
+  const c = audio();
+  const t = c.currentTime;
+  if (drone && hz === drone.hz && level > 0) {
+    drone.gain.gain.setTargetAtTime(level * DRONE_PEAK, t, 0.1);
+    return;
+  }
+  if (drone) {
+    const old = drone;
+    old.gain.gain.cancelScheduledValues(t);
+    old.gain.gain.setTargetAtTime(0, t, 0.08);
+    old.oscs.forEach((o) => o.stop(t + 0.6));
+    setTimeout(() => old.gain.disconnect(), 800);
+    drone = null;
+  }
+  if (hz === null || level <= 0) return;
+  const gain = c.createGain();
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.setTargetAtTime(level * DRONE_PEAK, t + 0.05, 0.12);
+  gain.connect(dry);
+  const oscs = (
+    [
+      [hz, 0.6],
+      [hz / 2, 0.5],
+      [hz * 2, 0.12],
+    ] as const
+  ).map(([f, amp]) => {
+    const o = c.createOscillator();
+    o.frequency.value = f;
+    const g = c.createGain();
+    g.gain.value = amp;
+    o.connect(g).connect(gain);
+    o.start(t);
+    return o;
+  });
+  drone = { hz, gain, oscs };
+}
+
 /** Fade out whatever phrase is playing (e.g. when the user replays or moves on). */
 let lastSoundEnd = 0; // epoch ms when the last scheduled phrase stops sounding
 
@@ -141,7 +188,8 @@ export function playEvents(
   const lead = Math.max(MIN_LEAD, (c.baseLatency || 0) + (c.outputLatency || 0) + 0.02);
   // Bluetooth earbuds may let the stream sleep after a few seconds of silence and clip the
   // start when it wakes, so after a pause a new phrase starts a little later.
-  const wake = !opts.keep && lastSoundEnd && Date.now() - lastSoundEnd > 5000 ? 0.25 : 0;
+  // (A running drone keeps the stream awake.)
+  const wake = !opts.keep && !drone && lastSoundEnd && Date.now() - lastSoundEnd > 5000 ? 0.25 : 0;
   const start = c.currentTime + Math.max(opts.delay ?? 0.08, lead) + wake;
   let end = start;
   for (const e of events) {
