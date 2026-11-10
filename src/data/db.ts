@@ -5,7 +5,7 @@ import type { Mode } from '../music/theory';
 import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
 
-export const APP_VERSION = '0.8.0';
+export const APP_VERSION = '0.9.0';
 
 export type Exercise = 'single' | 'dictation';
 export type Selection = 'random' | 'biased';
@@ -47,11 +47,15 @@ export interface TrialRec {
   targetHz?: number[]; // exact frequency of each target note (since v0.2; derivable from tonicHz + target)
   registerOctave: number; // octave of the (first) target relative to the tonic
   hinted?: number[]; // indices of target notes whose answer was shown as a hint (not scored)
+  unasked?: number[]; // indices of target notes the question did not ask for (answer -1, not scored)
+  noteIoi?: number; // seconds from one note's onset to the next (noteDur when absent)
+  noteGap?: 'none' | 'rest' | 'tonic'; // what sat between the melody notes
   // ---- selection (hidden from the user) ----
   selection: Selection;
   blockPos: number; // 0..3 inside the 4-question block
   pairPos: number; // 0 = first of its same-mode pair, 1 = second ("clean")
   biasPattern?: string;
+  biasLevel?: 'easy' | 'mid' | 'hard'; // conditions chosen for a weak-spot question
   patterns: string[]; // pattern keys this trial exercises
   // ---- response ----
   answer: number[]; // pitch classes, one per target note
@@ -69,6 +73,8 @@ export interface TrialRec {
   replays: number;
   contextReplays: number;
   probes: number; // buttons auditioned after answering
+  aided?: number; // times the hint button was used before answering (then it is not a clean hit)
+  autoCompared?: boolean; // the app played "your answer, then the right one" after a miss
   melodyKeyRank?: number;
   melodyAttempts?: number;
   glitch?: boolean; // the user reported distorted or crackling sound while this question played
@@ -81,6 +87,8 @@ export interface FollowupRec {
   trialId: number;
   sessionId: number;
   probes: number; // buttons auditioned after answering
+  aided?: number; // times the hint button was used before answering (then it is not a clean hit)
+  autoCompared?: boolean; // the app played "your answer, then the right one" after a miss
   postReplays: number;
   postContextReplays: number;
   tLeave: number;

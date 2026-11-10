@@ -36,8 +36,8 @@ npm run build
 | `src/music/context.ts` | 맥락 풀 (카덴스, 드론, 스케일, 아르페지오; 보이싱·음역·최상단 음 무작위) |
 | `src/music/melody.ts` | 전조를 피하는 멜로디 생성 + Krumhansl–Schmuckler 검증 |
 | `src/audio/` | Web Audio 합성 음색 6종, 재생 엔진 |
-| `src/session/question.ts` | 연속 기준음(±50센트), 랜덤/편향 문제 생성 |
-| `src/adaptive/model.ts` | 4문제 블록(랜덤 2 + 편향 2), 약점 패턴 베타 모델, 톰슨 샘플링 |
-| `src/adaptive/stats.ts` | 랜덤 vs 약점 비교, 찍기 보정(오경보율, d′), 반응 시간, 조건별 편차 |
+| `src/session/question.ts` | 연속 기준음(±50센트), 랜덤/편향 문제 생성 (약점 → 같은 조에서 헷갈리는 짝) |
+| `src/adaptive/model.ts` | 4문제 블록(랜덤 2 + 편향 2), 장/단조별 약점 패턴 베타 모델, 혼동 짝, 난이도 조절, 틀린 음 다시 내기 |
+| `src/adaptive/stats.ts` | 랜덤 vs 약점 비교, 찍기 보정(오경보율, d′), 음별 숙련 단계, 딕테이션 오류 유형, 신뢰 구간 |
 | `src/data/db.ts` | IndexedDB 추가 전용 기록, gzip 보관, 백업과 기기 간 병합 |
 | `src/ui/` | 화면 (홈, 훈련, 통계, 설정, 밤하늘 배경) |

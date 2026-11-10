@@ -201,3 +201,30 @@ select {
   padding: 8px 10px;
   max-width: 60%;
 }
+
+/* ---- trainer extras ---- */
+.controls.minor button { padding: 8px; font-size: 13px; color: var(--muted); }
+.slot.free { border-style: dotted; opacity: 0.7; }
+
+/* ---- stats: mastery map, intervals ---- */
+.alert { border: 1px solid rgba(255, 143, 163, 0.45); background: rgba(255, 143, 163, 0.08); border-radius: 12px; padding: 10px 12px; font-size: 14px; line-height: 1.5; }
+.mastery { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.mtile { border: 1px solid var(--line); border-radius: 10px; padding: 6px 4px; text-align: center; background: var(--card-strong); min-width: 0; }
+.mtile .d { font-size: 15px; font-weight: 700; }
+.mtile .h { font-size: 12px; font-variant-numeric: tabular-nums; }
+.mtile .x { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mtile.solid { border-color: rgba(246, 215, 122, 0.8); box-shadow: 0 0 10px rgba(246, 215, 122, 0.18); }
+.mtile.solid .d { color: var(--gold); }
+.mtile.slow { border-color: rgba(143, 199, 255, 0.7); }
+.mtile.slow .d { color: var(--sky); }
+.mtile.learning { border-color: rgba(195, 155, 255, 0.55); }
+.mtile.confused { border-color: rgba(255, 143, 163, 0.75); }
+.mtile.confused .d, .mtile.weak .d { color: var(--bad); }
+.mtile.weak { border-color: rgba(255, 143, 163, 0.4); border-style: dashed; }
+.mtile.sparse { opacity: 0.45; }
+.mtile.guessed { outline: 2px dotted rgba(255, 200, 120, 0.8); outline-offset: 1px; }
+.bar { position: relative; }
+.bar > i { position: absolute; top: 0; bottom: 0; background: rgba(255, 255, 255, 0.28); border-radius: 4px; }
+.dim { opacity: 0.5; }
+.stack { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: rgba(143, 199, 255, 0.12); }
+.stack > span { display: block; height: 100%; }

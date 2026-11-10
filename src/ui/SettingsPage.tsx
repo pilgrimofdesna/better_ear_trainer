@@ -201,6 +201,90 @@ export function SettingsPage() {
       </div>
 
       <div class="card">
+        <h2>딕테이션 구성</h2>
+        <label class="field">
+          <span>반음계 음이 든 멜로디 비율 ({Math.round((s.dictation.chromaticShare ?? 0.3) * 100)}%)</span>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.1"
+            value={s.dictation.chromaticShare ?? 0.3}
+            onInput={(e) => {
+              const v = +(e.target as HTMLInputElement).value;
+              patch((x) => (x.dictation.chromaticShare = v));
+            }}
+          />
+        </label>
+        <p class="muted small">크로매틱처럼 음계 전체에 반음계 음을 더한 세트에만 적용돼요. 나머지 멜로디는 음계음만으로 나와요.</p>
+        <div class="row">
+          <span class="muted small">도약</span>
+          {(
+            [
+              [0, '적게'],
+              [0.5, '보통'],
+              [1, '많이'],
+            ] as const
+          ).map(([v, name]) => (
+            <button class={`chip ${(s.dictation.leapBias ?? 0.5) === v ? 'on' : ''}`} onClick={() => patch((x) => (x.dictation.leapBias = v))}>
+              {name}
+            </button>
+          ))}
+        </div>
+        <div class="row">
+          <span class="muted small">음 사이</span>
+          {(
+            [
+              ['none', '붙여서'],
+              ['rest', '쉼'],
+              ['tonic', '으뜸음'],
+            ] as const
+          ).map(([v, name]) => (
+            <button class={`chip ${(s.dictation.gap ?? 'none') === v ? 'on' : ''}`} onClick={() => patch((x) => (x.dictation.gap = v))}>
+              {name}
+            </button>
+          ))}
+        </div>
+        <div class="row">
+          <span class="muted small">답할 음</span>
+          {(
+            [
+              ['all', '전부'],
+              ['last', '마지막 음만'],
+              ['mix', '섞기'],
+            ] as const
+          ).map(([v, name]) => (
+            <button class={`chip ${(s.dictation.answer ?? 'all') === v ? 'on' : ''}`} onClick={() => patch((x) => (x.dictation.answer = v))}>
+              {name}
+            </button>
+          ))}
+        </div>
+        <p class="muted small">"쉼"과 "으뜸음"은 앞 음의 기억을 흐리게 해서, 다음 음을 앞 음이 아니라 으뜸음에 대고 듣게 도와요. "마지막 음만"은 앞 음은 흘려듣고 끝 음의 자리만 답하는 연습이에요.</p>
+        <label class="field">
+          <span>드론 음량</span>
+          <input
+            type="range"
+            min="0.1"
+            max="1"
+            step="0.05"
+            value={s.dictation.droneLevel}
+            onInput={(e) => {
+              const v = +(e.target as HTMLInputElement).value;
+              patch((x) => (x.dictation.droneLevel = v));
+            }}
+          />
+        </label>
+        <label class="field">
+          <span>드론을 세션 동안 점점 줄이기 (30문제에 걸쳐)</span>
+          <input type="checkbox" checked={s.dictation.droneFade} onChange={() => patch((x) => (x.dictation.droneFade = !x.dictation.droneFade))} />
+        </label>
+        <label class="field">
+          <span>첫 음 힌트</span>
+          <input type="checkbox" checked={s.dictation.firstHint} onChange={() => patch((x) => (x.dictation.firstHint = !x.dictation.firstHint))} />
+        </label>
+      </div>
+
+      <div class="card">
         <h2>화면과 진행</h2>
         <label class="field" for="label-big">
           <span>음 이름 (크게)</span>
@@ -228,30 +312,12 @@ export function SettingsPage() {
           <input type="checkbox" checked={!!s.fluteBreath} onChange={() => patch((x) => (x.fluteBreath = !x.fluteBreath))} />
         </label>
         <label class="field">
+          <span>틀리면 고른 음과 정답을 이어서 들려주기</span>
+          <input type="checkbox" checked={s.autoCompare ?? true} onChange={() => patch((x) => (x.autoCompare = !(x.autoCompare ?? true)))} />
+        </label>
+        <label class="field">
           <span>정답이면 자동으로 다음 문제</span>
           <input type="checkbox" checked={s.autoNext} onChange={() => patch((x) => (x.autoNext = !x.autoNext))} />
-        </label>
-        <label class="field">
-          <span>딕테이션 드론 음량</span>
-          <input
-            type="range"
-            min="0.1"
-            max="1"
-            step="0.05"
-            value={s.dictation.droneLevel}
-            onInput={(e) => {
-              const v = +(e.target as HTMLInputElement).value;
-              patch((x) => (x.dictation.droneLevel = v));
-            }}
-          />
-        </label>
-        <label class="field">
-          <span>드론을 세션 동안 점점 줄이기 (30문제에 걸쳐)</span>
-          <input type="checkbox" checked={s.dictation.droneFade} onChange={() => patch((x) => (x.dictation.droneFade = !x.dictation.droneFade))} />
-        </label>
-        <label class="field">
-          <span>딕테이션 첫 음 힌트</span>
-          <input type="checkbox" checked={s.dictation.firstHint} onChange={() => patch((x) => (x.dictation.firstHint = !x.dictation.firstHint))} />
         </label>
         <label class="field">
           <span>음량</span>

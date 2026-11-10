@@ -19,6 +19,10 @@ export interface Settings {
     droneMix: boolean; // a random half of the questions get the drone
     droneLevel: number; // 0..1
     droneFade: boolean; // fade it out over the session
+    chromaticShare: number; // 0..1 share of melodies that contain a chromatic degree
+    leapBias: number; // 0 = mostly steps, 1 = leaps as likely as steps
+    gap: 'none' | 'rest' | 'tonic'; // between melody notes: nothing, a rest, or a soft tonic
+    answer: 'all' | 'last' | 'mix'; // which notes are asked for
   };
   contextEvery: number; // play context before every Nth question (1 = always)
   contextKinds: ContextKind[];
@@ -31,11 +35,12 @@ export interface Settings {
   autoNext: boolean;
   volume: number;
   fluteBreath: boolean; // breath noise in the soft flute (off since v0.6)
+  autoCompare: boolean; // after a miss, play the answer given and then the right one
 }
 
 export const DEFAULTS: Settings = {
   single: { preset: 'diatonic', custom: [], modes: ['major'], octaves: [-1, 0, 1], drone: false, droneMix: false },
-  dictation: { preset: 'diatonic', custom: [], modes: ['major'], length: 4, maxLeap: 7, firstHint: false, drone: false, droneMix: false, droneLevel: 0.5, droneFade: false },
+  dictation: { preset: 'diatonic', custom: [], modes: ['major'], length: 4, maxLeap: 7, firstHint: false, drone: false, droneMix: false, droneLevel: 0.5, droneFade: false, chromaticShare: 0.3, leapBias: 0.5, gap: 'none', answer: 'all' },
   contextEvery: 1,
   contextKinds: ['cadence', 'drone', 'scale', 'arpeggio'],
   timbres: ['glass', 'epiano', 'musicbox', 'harp', 'flute'],
@@ -47,6 +52,7 @@ export const DEFAULTS: Settings = {
   autoNext: true,
   volume: 0.9,
   fluteBreath: false,
+  autoCompare: true,
 };
 
 const KEY = 'stellar-ear.settings.v1';

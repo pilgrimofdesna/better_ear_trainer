@@ -1,9 +1,14 @@
 // Builds one question: continuous reference pitch, random register/timbre/context,
 // and the target chosen randomly or toward a weak pattern.
+//
+// Weak-spot ("biased") questions come in pairs. The first asks a weak degree (or one that
+// was just missed, a few questions later in a new key), in conditions matched to how weak
+// it is. The second stays in the same key and asks the degree it gets confused with, so the
+// two can be told apart side by side.
 import { type Mode, pc, pick, presetDegrees, uniform, midiToHz, rand } from '../music/theory';
-import { makeContext, type ContextPhrase } from '../music/context';
-import { generateMelody, generateMelodyBiased } from '../music/melody';
-import { type Slot, type WeaknessModel, singlePatterns, dictationPatterns } from '../adaptive/model';
+import { makeContext, type ContextKind, type ContextPhrase } from '../music/context';
+import { generateMelody, type Melody } from '../music/melody';
+import { type Difficulty, type RetryQueue, type Slot, type WeaknessModel, dictationPatterns, modeTag, singlePatterns, tagMode } from '../adaptive/model';
 import type { TimbreId } from '../audio/timbres';
 import type { Exercise } from '../data/db';
 import type { Settings } from '../settings';
@@ -26,9 +31,13 @@ export interface Question extends Reference {
   target: number[];
   registerOctave: number;
   noteDur: number;
+  noteIoi: number; // onset to onset; longer than noteDur when the notes are spaced
+  gap: 'none' | 'rest' | 'tonic';
+  unasked: number[]; // target indices that are played but not asked for
   choiceSet: number[];
   degreePool: number[];
   biasPattern?: string;
+  biasLevel?: Difficulty;
   patterns: string[];
   melodyKeyRank?: number;
   melodyAttempts?: number;
@@ -53,6 +62,13 @@ export function droneLevelAt(level: number, fade: boolean, index: number): numbe
   return level * Math.max(0, 1 - index / DRONE_FADE_QUESTIONS);
 }
 
+/** Onset-to-onset time as a multiple of the note length, for each kind of gap. */
+export const GAP_IOI = { none: 1, rest: 1.7, tonic: 2 } as const;
+
+// Chords and a held tonic fix the key more firmly than a scale or a bare arpeggio, so an
+// untried context of those kinds is assumed a little easier.
+const CONTEXT_PRIOR: Record<ContextKind, number> = { cadence: 0, drone: 0, scale: 0.05, arpeggio: 0.05 };
+
 export interface BuildArgs {
   exercise: Exercise;
   s: Settings;
@@ -61,47 +77,102 @@ export interface BuildArgs {
   index: number; // question index in the session
   prevRef: Reference | null;
   prevTargetPc: number | null;
+  /** The previous question of the session (for the contrast pair). */
+  prev?: Question | null;
+  retries?: RetryQueue;
 }
+
+const circ = (a: number, b: number) => Math.abs((((a - b) % 12) + 18) % 12 - 6); // pitch-class distance
 
 export function buildQuestion(a: BuildArgs): Question {
   const { s, slot, model } = a;
   const ex = a.exercise === 'single' ? s.single : s.dictation;
-  const withContext = !a.prevRef || a.index % Math.max(1, s.contextEvery) === 0;
-  const ref = withContext ? newReference(ex.modes, s.detune) : a.prevRef!;
+  const prevQ = a.prev ?? null;
+  const newKey = !a.prevRef || a.index % Math.max(1, s.contextEvery) === 0;
+  const modes: Mode[] = ex.modes.length ? ex.modes : ['major'];
   // Drone: always, or drawn per question (independent of the random/biased slot, so the
   // with/without comparison stays fair). The drone is do, so do isn't asked over it.
   const wantDrone = ex.drone || (ex.droneMix && Math.random() < DRONE_MIX_SHARE);
   const droneLevel =
     a.exercise === 'dictation' && wantDrone ? droneLevelAt(s.dictation.droneLevel, s.dictation.droneFade, a.index) : 0;
   const droneOn = a.exercise === 'single' ? wantDrone : droneLevel > 0;
-  const degrees = presetDegrees(ex.preset, ref.mode, ex.custom);
-  const withoutDo = degrees.filter((p) => p !== 0);
-  const pool = droneOn && withoutDo.length ? withoutDo : degrees;
+  const poolFor = (mode: Mode) => {
+    const degrees = presetDegrees(ex.preset, mode, ex.custom);
+    const withoutDo = degrees.filter((p) => p !== 0);
+    return droneOn && withoutDo.length ? withoutDo : degrees;
+  };
   const timbres: TimbreId[] = s.timbres.length ? s.timbres : ['glass'];
-  let timbre = pick(timbres);
   const contextTimbre = pick(timbres);
-  const context = withContext ? makeContext(ref.mode, s.contextKinds) : null;
+  const biased = slot.selection === 'biased';
+  // second of a weak-spot pair, right after its first
+  const pairSecond = biased && slot.pairPos === 1 && !!prevQ && !!a.prevRef && prevQ.slot.selection === 'biased' && prevQ.exercise === a.exercise;
+  // modes a weak-spot question may choose: any enabled one in a new key, else the key's own
+  const modesNow: Mode[] = newKey ? modes : [a.prevRef!.mode];
 
   if (a.exercise === 'single') {
     const octaves = s.single.octaves.length ? s.single.octaves : [0];
-    let targetPc = pick(pool);
-    let oct = pick(octaves);
-    let biasPattern: string | undefined;
-    if (slot.selection === 'biased') {
-      // Degree first, then the register and timbre it is weakest in. Picking the single
-      // weakest pattern of any kind let one early miss (which marks a degree's register,
-      // timbre and transition patterns all at once) pin the biased half on that degree
-      // until every one of those patterns had been cleared separately.
-      // Never the degree just asked, so the biased pair can't be the same note twice.
-      const fresh = pool.filter((p) => p !== a.prevTargetPc);
-      const degs = fresh.length ? fresh : pool;
-      biasPattern = model.pick(degs.map((p) => `deg:${p}`));
-      targetPc = +biasPattern.split(':')[1];
-      oct = +model.pick(octaves.map((o) => `reg:${targetPc}@${o}`)).split('@')[1];
-      timbre = model.pick(timbres.map((t) => `tim:${targetPc}@${t}`)).split('@')[1] as TimbreId;
+    let plan: { mode: Mode; pc: number; oct?: number; timbre?: TimbreId; ctx?: ContextKind; pattern: string; level?: Difficulty; sameKey?: boolean } | null = null;
+    if (pairSecond) {
+      const first = pc(prevQ!.target[0]);
+      const partner = model.confuser(prevQ!.mode, first, poolFor(prevQ!.mode));
+      if (partner !== null)
+        plan = {
+          mode: prevQ!.mode,
+          pc: partner,
+          oct: prevQ!.registerOctave,
+          timbre: prevQ!.timbre,
+          pattern: `pair:${modeTag(prevQ!.mode)}:${first}>${partner}`,
+          sameKey: true,
+        };
     }
+    if (biased && !plan) {
+      const ok = (mode: Mode, p: number) => modesNow.includes(mode) && poolFor(mode).includes(p) && p !== a.prevTargetPc;
+      const retry = a.retries?.due(a.index, ok) ?? null;
+      if (retry) {
+        plan = {
+          mode: retry.mode,
+          pc: retry.pc,
+          oct: retry.register !== undefined && octaves.includes(retry.register) ? retry.register : undefined,
+          timbre: timbres.includes(retry.timbre as TimbreId) ? (retry.timbre as TimbreId) : undefined,
+          pattern: `retry:${modeTag(retry.mode)}:${retry.pc}`,
+        };
+      } else {
+        // Never the degree just asked, so two questions in a row can't be the same note.
+        let cands = modesNow.flatMap((mode) => poolFor(mode).filter((p) => p !== a.prevTargetPc).map((p) => `deg:${modeTag(mode)}:${p}`));
+        if (!cands.length) cands = modesNow.flatMap((mode) => poolFor(mode).map((p) => `deg:${modeTag(mode)}:${p}`));
+        const key = model.pick(cands);
+        const [, m, body] = key.split(':');
+        const p = +body;
+        // Degree first, then conditions matched to how weak it is: a degree that mostly
+        // fails is asked where it works best, one that mostly works where it is weakest.
+        const level = model.difficulty(key);
+        const cond = (keys: string[], prior?: (k: string) => number) => model.pickCondition(keys, level, prior).split('@')[1];
+        plan = {
+          mode: tagMode(m),
+          pc: p,
+          oct: +cond(octaves.map((o) => `reg:${m}:${p}@${o}`)),
+          timbre: cond(timbres.map((t) => `tim:${m}:${p}@${t}`)) as TimbreId,
+          ctx: s.contextKinds.length
+            ? (cond(
+                s.contextKinds.map((k) => `ctx:${m}:${p}@${k}`),
+                (k) => CONTEXT_PRIOR[k.split('@')[1] as ContextKind] ?? 0,
+              ) as ContextKind)
+            : undefined,
+          pattern: key,
+          level,
+        };
+      }
+    }
+    const sameKey = !!plan?.sameKey;
+    const ref = newKey && !sameKey ? newReference([plan?.mode ?? pick(modes)], s.detune) : a.prevRef!;
+    const context = newKey ? makeContext(ref.mode, s.contextKinds, plan?.ctx) : null;
+    const pool = poolFor(ref.mode);
+    const targetPc = plan?.pc ?? pick(pool);
+    const oct = plan?.oct ?? pick(octaves);
+    const timbre = plan?.timbre ?? pick(timbres);
+    const noteDur = uniform(0.9, 1.3);
     const target = [targetPc + 12 * oct];
-    const q: Question = {
+    return {
       ...ref,
       exercise: 'single',
       slot,
@@ -111,37 +182,85 @@ export function buildQuestion(a: BuildArgs): Question {
       drone: droneOn,
       target,
       registerOctave: oct,
-      noteDur: uniform(0.9, 1.3),
+      noteDur,
+      noteIoi: noteDur,
+      gap: 'none',
+      unasked: [],
       choiceSet: pool,
       degreePool: pool,
-      biasPattern,
-      patterns: [],
+      biasPattern: plan?.pattern,
+      biasLevel: plan?.level,
+      patterns: singlePatterns({ mode: ref.mode, target, registerOctave: oct, timbre, contextKind: context?.kind, contextPlayed: !!context }),
     };
-    q.patterns = singlePatterns(q, a.prevTargetPc);
-    return q;
   }
 
+  // ---- dictation ----
+  const sameKey = pairSecond; // the contrast melody is heard in the key of the first
+  const ref = newKey && !sameKey ? newReference(modes, s.detune) : a.prevRef!;
+  const mode = ref.mode;
+  const m = modeTag(mode);
+  const pool = poolFor(mode);
+  const context = newKey ? makeContext(mode, s.contextKinds) : null;
   const length = s.dictation.length;
-  const opts = { mode: ref.mode, length, pool, maxLeap: s.dictation.maxLeap };
-  let melody;
+  const opts = { mode, length, pool, maxLeap: s.dictation.maxLeap, chromaticShare: s.dictation.chromaticShare, leapBias: s.dictation.leapBias };
+  let timbre = pick(timbres);
+  let melody: Melody | null = null;
   let biasPattern: string | undefined;
-  if (slot.selection === 'biased') {
-    // one Thompson draw per pattern, then the candidate melody that covers the weakest ones
-    const draws = new Map<string, number>();
-    const draw = (k: string) => {
-      if (!draws.has(k)) draws.set(k, model.evidence(k) > 0.5 ? model.sample(k) : 0.2);
-      return draws.get(k)!;
-    };
-    melody = generateMelodyBiased(opts, (semis) => {
-      const ks = dictationPatterns(semis);
-      const v = ks.map(draw);
-      return Math.max(...v) + v.reduce((x, y) => x + y, 0) / v.length;
-    });
-    const ks = dictationPatterns(melody.semis);
-    biasPattern = ks.reduce((b, k) => (draw(k) > draw(b) ? k : b), ks[0]);
-  } else {
-    melody = generateMelody(opts);
+  let biasLevel: Difficulty | undefined;
+  if (biased) {
+    const cands = Array.from({ length: 40 }, () => generateMelody(opts, 120));
+    const pcs = (x: Melody) => x.semis.map(pc);
+    if (pairSecond) {
+      // the same line with one note moved to a neighbour, best of all to the degree that
+      // note gets mistaken for: only that note tells the two melodies apart
+      const before = prevQ!.target.map(pc);
+      let best: { m: Melody; score: number; i: number } | null = null;
+      for (const c of cands) {
+        const now = pcs(c);
+        if (now.length !== before.length) continue;
+        const diffs = now.map((p, i) => (p === before[i] ? -1 : i)).filter((i) => i >= 0);
+        if (!diffs.length || diffs.length > Math.max(1, Math.floor(length / 3))) continue;
+        if (!diffs.every((i) => circ(now[i], before[i]) <= 2)) continue;
+        const i = diffs[0];
+        const lure = model.confusions(mode, before[i])[0]?.answer;
+        const score = -diffs.length + (diffs.length === 1 && lure === now[i] ? 3 : 0) + Math.random() * 0.5;
+        if (!best || score > best.score) best = { m: c, score, i };
+      }
+      if (best) {
+        melody = best.m;
+        biasPattern = `pair:${m}:${before[best.i]}>${pc(best.m.semis[best.i])}`;
+        timbre = prevQ!.timbre;
+      }
+    }
+    if (!melody) {
+      const keysOf = (x: Melody) => dictationPatterns(x.semis, mode);
+      const focusKeys = [...new Set(cands.flatMap(keysOf))].filter((k) => !k.startsWith('pos:'));
+      const retry = a.retries?.due(a.index, (md, p) => md === mode && focusKeys.includes(`deg:${m}:${p}`)) ?? null;
+      // Thompson over what was actually tried; an untried move gets a modest fixed draw, so
+      // the weak-spot half goes to known weaknesses (the random half does the exploring)
+      const draws = new Map<string, number>();
+      const draw = (k: string) => {
+        if (!draws.has(k)) draws.set(k, model.evidence(k) > 0.5 ? model.sample(k) : 0.2);
+        return draws.get(k)!;
+      };
+      const focus = retry ? `deg:${m}:${retry.pc}` : focusKeys.reduce((b, k) => (draw(k) > draw(b) ? k : b), focusKeys[0]);
+      const level: Difficulty = retry ? 'mid' : model.difficulty(focus);
+      const withFocus = cands.filter((c) => keysOf(c).includes(focus));
+      const rest = (c: Melody) => {
+        const ks = keysOf(c).filter((k) => k !== focus);
+        return ks.length ? ks.reduce((x, k) => x + model.errorRate(k), 0) / ks.length : 0;
+      };
+      // a weak move is first asked among notes that work, later among other weak ones
+      const from = withFocus.length ? withFocus : cands;
+      melody = level === 'mid' ? pick(from) : from.reduce((b, c) => ((level === 'easy' ? rest(c) < rest(b) : rest(c) > rest(b)) ? c : b), from[0]);
+      biasPattern = retry ? `retry:${m}:${retry.pc}` : focus;
+      biasLevel = level;
+    }
   }
+  melody ??= generateMelody(opts);
+  const noteDur = uniform(0.45, 0.7);
+  const gap = length > 1 ? s.dictation.gap : 'none';
+  const lastOnly = length > 1 && (s.dictation.answer === 'last' || (s.dictation.answer === 'mix' && Math.random() < 0.5));
   return {
     ...ref,
     exercise: 'dictation',
@@ -153,11 +272,15 @@ export function buildQuestion(a: BuildArgs): Question {
     droneLevel,
     target: melody.semis,
     registerOctave: Math.floor(melody.semis[0] / 12),
-    noteDur: uniform(0.45, 0.7),
+    noteDur,
+    noteIoi: noteDur * GAP_IOI[gap],
+    gap,
+    unasked: lastOnly ? melody.semis.map((_, i) => i).slice(0, -1) : [],
     choiceSet: pool,
     degreePool: pool,
     biasPattern,
-    patterns: dictationPatterns(melody.semis),
+    biasLevel,
+    patterns: dictationPatterns(melody.semis, mode),
     melodyKeyRank: melody.keyRank,
     melodyAttempts: melody.attempts,
   };

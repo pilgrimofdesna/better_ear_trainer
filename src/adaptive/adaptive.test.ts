@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BlockSchedule, SELECTION_RECENCY, WeaknessModel, latency, noteLatencies, outcomes, trialOk, units, withHints } from './model';
-import { analyze, patternHits, pct } from './stats';
+import { BlockSchedule, RetryQueue, SELECTION_RECENCY, WeaknessModel, latency, noteLatencies, outcomes, trialOk, units, withHints } from './model';
+import { analyze, mastery, patternHits, pct, wilson } from './stats';
 import { buildQuestion, type Question } from '../session/question';
 import { DEFAULTS, type Settings } from '../settings';
 import { pc } from '../music/theory';
@@ -107,7 +107,7 @@ describe('adaptive single-note training', () => {
     expect(one.corrected).toBeGreaterThan(0.9);
     expect(three.dprime).toBeLessThan(one.dprime);
     // the weakest pattern targets 3 or 4 (also as "4 after x")
-    expect(a.weak[0].key).toMatch(/^(deg|reg|tim):(4|5)\b|^trans:\d+>(4|5)$/);
+    expect(a.weak[0].key).toMatch(/^(deg|reg|tim|ctx):M:(4|5)\b/);
   });
 });
 
@@ -268,15 +268,15 @@ describe('dictation patterns', () => {
     const trials = simulate({ exercise: 'dictation', s: s5, sessions: 8, perSession: 40, answer: user });
     const model = new WeaknessModel(trials);
     const posRate = (i: number) => {
-      const ks = [0, 2, 4, 5, 7, 9, 11].map((p) => `pos:${p}@${i}`).filter((k) => model.evidence(k) > 1);
+      const ks = [0, 2, 4, 5, 7, 9, 11].map((p) => `pos:M:${p}@${i}`).filter((k) => model.evidence(k) > 1);
       return ks.reduce((a, k) => a + model.errorRate(k), 0) / ks.length;
     };
     expect(posRate(2)).toBeGreaterThan(0.8);
     expect(posRate(1)).toBeLessThan(0.2);
     expect(posRate(3)).toBeLessThan(0.2);
     const weak = analyze(trials).weak;
-    expect(weak[0].key).toMatch(/^pos:\d+@2$/);
-    expect(weak.filter((w) => /^pos:\d+@2$/.test(w.key)).length).toBeGreaterThanOrEqual(3);
+    expect(weak[0].key).toMatch(/^pos:M:\d+@2$/);
+    expect(weak.filter((w) => /^pos:M:\d+@2$/.test(w.key)).length).toBeGreaterThanOrEqual(3);
   });
 
   it('leaves hinted notes out of every score', () => {
@@ -297,12 +297,12 @@ describe('dictation patterns', () => {
     expect(tonic.hit).toBeLessThan(0.62);
 
     const model = new WeaknessModel(trials);
-    for (const p of [0, 4, 7]) expect(model.evidence(`pos:${p}@0`)).toBe(0);
-    expect(model.errorRate('deg:0')).toBeGreaterThan(0.35);
+    for (const p of [0, 4, 7]) expect(model.evidence(`pos:M:${p}@0`)).toBe(0);
+    expect(model.errorRate('deg:M:0')).toBeGreaterThan(0.35);
 
     const t = trials[0];
     expect(noteLatencies(t)[0]).toBeNaN();
-    expect(patternHits(t, [`pos:${pc(t.target[0])}@0`])).toEqual([]);
+    expect(patternHits(t, [`pos:M:${pc(t.target[0])}@0`])).toEqual([]);
     expect(units(t)).toHaveLength(3);
     // a mistyped hint note doesn't fail the melody
     const mistyped = { ...t, answer: [99, ...t.target.slice(1).map(pc)], correct: [false, true, true, true], allCorrect: false };
@@ -404,5 +404,261 @@ describe('a few early misses do not pin the biased half', () => {
     expect(repeats).toBe(0); // never the note just asked
     expect(share13).toBeLessThan(0.6); // 2 of 7 degrees: 0.29 when unbiased
     expect(new Set(biased).size).toBeGreaterThanOrEqual(6);
+  });
+});
+
+// ---- v0.9: mode-specific weakness, contrast pairs, re-asks, difficulty, new scoring ----
+
+describe('weakness is tracked per mode', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('a degree that only fails in minor is weak there and fine in major', () => {
+    seed(31);
+    const s = { ...DEFAULTS, single: { ...DEFAULTS.single, modes: ['major', 'minor'] as ('major' | 'minor')[], preset: 'chromatic' as const } };
+    // 6 (pc 9) is always missed in minor (answered as ♭6) and always right in major
+    const user = (q: Question) => [q.mode === 'minor' && pc(q.target[0]) === 9 ? 8 : pc(q.target[0])];
+    const trials = simulate({ exercise: 'single', s, sessions: 6, perSession: 40, answer: user });
+    const model = new WeaknessModel(trials);
+    expect(model.errorRate('deg:m:9')).toBeGreaterThan(0.7);
+    expect(model.errorRate('deg:M:9')).toBeLessThan(0.25);
+    expect(model.confusions('minor', 9)[0].answer).toBe(8);
+    expect(model.confuser('minor', 9, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])).toBe(8);
+    expect(model.confuser('major', 9, [0, 2, 4, 5, 7, 9, 11])).toBeNull();
+    const row = mastery(trials).find((r) => r.mode === 'minor' && r.pc === 9)!;
+    expect(row.stage).toBe('confused');
+    expect(row.top!.answer).toBe(8);
+    expect(mastery(trials).find((r) => r.mode === 'major' && r.pc === 9)!.stage).toBe('solid');
+  });
+});
+
+describe('weak-spot pairs', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const chromatic = { ...DEFAULTS, single: { ...DEFAULTS.single, preset: 'chromatic' as const } };
+
+  function run(n: number, answer: (q: Question) => number, s: Settings = chromatic) {
+    const model = new WeaknessModel([], 150, SELECTION_RECENCY);
+    const schedule = new BlockSchedule();
+    const retries = new RetryQueue();
+    const qs: Question[] = [];
+    const recs: TrialRec[] = [];
+    let prev: Question | null = null;
+    for (let i = 0; i < n; i++) {
+      const q = buildQuestion({ exercise: 'single', s, slot: schedule.next(), model, index: i, prevRef: prev, prevTargetPc: prev ? pc(prev.target[0]) : null, prev, retries });
+      const t = record(q, [answer(q)], i);
+      model.add(t);
+      if (!t.allCorrect) retries.miss(q.mode, pc(q.target[0]), i, { register: q.registerOctave, timbre: q.timbre });
+      else if (q.biasPattern?.startsWith('retry:')) retries.pass(q.mode, pc(q.target[0]), i);
+      qs.push(q);
+      recs.push(t);
+      prev = q;
+    }
+    return { qs, recs };
+  }
+
+  it('the second weak-spot question asks the confused partner in the same key', () => {
+    seed(41);
+    // ♯4 (6) is always heard as ♭6 (8); everything else is right
+    const { qs } = run(400, (q) => (pc(q.target[0]) === 6 ? 8 : pc(q.target[0])));
+    const pairs = qs.filter((q, i) => i > 100 && q.biasPattern?.startsWith('pair:'));
+    expect(pairs.length).toBeGreaterThan(20);
+    let afterSharp4 = 0;
+    for (const q of pairs) {
+      const first = qs[qs.indexOf(q) - 1];
+      expect(q.slot.pairPos).toBe(1);
+      expect(first.slot.selection).toBe('biased');
+      // same key, register and timbre: only the degree differs
+      expect(q.tonicHz).toBe(first.tonicHz);
+      expect(q.mode).toBe(first.mode);
+      expect(q.registerOctave).toBe(first.registerOctave);
+      expect(q.timbre).toBe(first.timbre);
+      expect(pc(q.target[0])).not.toBe(pc(first.target[0]));
+      if (pc(first.target[0]) === 6) {
+        afterSharp4++;
+        expect(pc(q.target[0])).toBe(8);
+      }
+    }
+    expect(afterSharp4).toBeGreaterThan(15);
+  });
+
+  it('a missed degree comes back within a few questions, in another key, never back to back', () => {
+    seed(43);
+    // one stubborn miss: 7 (11) is wrong the first time it is ever asked, right afterwards
+    let missed = false;
+    const { qs } = run(200, (q) => {
+      const p = pc(q.target[0]);
+      if (p === 11 && !missed) {
+        missed = true;
+        return 0;
+      }
+      return p;
+    });
+    const at = qs.findIndex((q) => pc(q.target[0]) === 11);
+    const again = qs.findIndex((q, i) => i > at && q.biasPattern === 'retry:M:11');
+    expect(again).toBeGreaterThanOrEqual(at + RetryQueue.SOON);
+    expect(again).toBeLessThanOrEqual(at + RetryQueue.SOON + 6); // the next weak-spot slot once due
+    expect(qs[again].tonicHz).not.toBe(qs[at].tonicHz);
+    expect(qs[again].registerOctave).toBe(qs[at].registerOctave); // same sound, new key
+    // and once more after a longer gap, then never again as a retry
+    const retries = qs.map((q, i) => (q.biasPattern === 'retry:M:11' ? i : -1)).filter((i) => i >= 0);
+    expect(retries).toHaveLength(2);
+    expect(retries[1]).toBeGreaterThanOrEqual(retries[0] + RetryQueue.LATER);
+  });
+
+  it('a degree that mostly fails is asked where it works, not where it is worst', () => {
+    seed(47);
+    // 4 (5) is heard only in the middle register
+    const user = (q: Question) => (pc(q.target[0]) === 5 && q.registerOctave !== 0 ? 4 : pc(q.target[0]));
+    const { qs } = run(600, user, DEFAULTS);
+    const late = qs.filter((q, i) => i > 200 && q.biasPattern === 'deg:M:5');
+    expect(late.length).toBeGreaterThan(15);
+    const easy = late.filter((q) => q.biasLevel === 'easy');
+    // while it is failing, the weak-spot question goes to the register that works
+    expect(easy.length).toBeGreaterThan(5);
+    expect(easy.filter((q) => q.registerOctave === 0).length / easy.length).toBeGreaterThan(0.8);
+  });
+});
+
+describe('dictation composition', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const base = { ...DEFAULTS, dictation: { ...DEFAULTS.dictation, preset: 'chromatic' as const, length: 2 } };
+  const build = (s: Settings, i = 0) =>
+    buildQuestion({ exercise: 'dictation', s, slot: { selection: 'random', blockPos: 0, pairPos: 0 }, model: new WeaknessModel(), index: i, prevRef: null, prevTargetPc: null });
+  const chromaticLines = (s: Settings, n = 400) => {
+    let c = 0;
+    for (let i = 0; i < n; i++) if (build(s).target.some((x) => ![0, 2, 4, 5, 7, 9, 11].includes(pc(x)))) c++;
+    return c / n;
+  };
+
+  it('the share of melodies with a chromatic degree follows the setting', () => {
+    seed(51);
+    const at = (share: number) => chromaticLines({ ...base, dictation: { ...base.dictation, chromaticShare: share } });
+    expect(at(0)).toBe(0);
+    expect(at(0.3)).toBeGreaterThan(0.2);
+    expect(at(0.3)).toBeLessThan(0.4);
+    expect(at(1)).toBe(1);
+  });
+
+  it('a higher leap setting gives fewer stepwise moves', () => {
+    seed(53);
+    const steps = (leapBias: number) => {
+      const s = { ...DEFAULTS, dictation: { ...DEFAULTS.dictation, length: 4, leapBias } };
+      let step = 0;
+      let all = 0;
+      for (let i = 0; i < 200; i++) {
+        const t = build(s).target;
+        for (let j = 1; j < t.length; j++) {
+          all++;
+          if (Math.abs(t[j] - t[j - 1]) <= 2) step++;
+        }
+      }
+      return step / all;
+    };
+    expect(steps(1)).toBeLessThan(steps(0) - 0.12);
+  });
+
+  it('"last note only" asks one note and spaces notes when a gap is set', () => {
+    seed(55);
+    const s = { ...DEFAULTS, dictation: { ...DEFAULTS.dictation, length: 3, answer: 'last' as const, gap: 'rest' as const } };
+    const q = build(s);
+    expect(q.unasked).toEqual([0, 1]);
+    expect(q.noteIoi).toBeCloseTo(q.noteDur * 1.7, 9);
+    const mix = { ...s, dictation: { ...s.dictation, answer: 'mix' as const, gap: 'none' as const } };
+    const kinds = new Set(Array.from({ length: 60 }, () => build(mix).unasked.length));
+    expect([...kinds].sort()).toEqual([0, 2]);
+    const plain = build(mix);
+    expect(plain.noteIoi).toBe(plain.noteDur); // no gap: onset to onset equals the note length
+  });
+});
+
+describe('scoring of unasked notes and hinted answers', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('unasked notes are never scored, and latency follows the note that was asked', () => {
+    seed(61);
+    const s3 = { ...DEFAULTS, dictation: { ...DEFAULTS.dictation, length: 3 } };
+    const [base] = simulate({ exercise: 'dictation', s: s3, sessions: 1, perSession: 1, answer: (q) => q.target.map(pc) });
+    const T = base.tAudioStart;
+    const ioi = base.noteDur * 1.7;
+    const t: TrialRec = {
+      ...base,
+      unasked: [0, 1],
+      noteIoi: ioi,
+      noteGap: 'rest',
+      answer: [-1, -1, pc(base.target[2])],
+      correct: [false, false, true],
+      allCorrect: true,
+      tInputs: [T + 2 * ioi * 1000 + 900],
+    };
+    expect(units(t)).toEqual([true]);
+    expect(trialOk(t)).toBe(true);
+    const lat = noteLatencies(t);
+    expect(lat[0]).toBeNaN();
+    expect(lat[1]).toBeNaN();
+    expect(lat[2]).toBeCloseTo(900, 6);
+    const a = analyze([t]);
+    expect(a.degrees.reduce((x, d) => x + d.n, 0)).toBe(1);
+    expect(a.conditions.answerMode[0].k).toBe('마지막 음만');
+    expect(a.conditions.gap[0].k).toBe('음 사이 쉼');
+    expect(outcomes(t, Infinity).every((o) => o.err === 0)).toBe(true);
+    // the model only learns about the asked note
+    const model = new WeaknessModel([t]);
+    expect(model.evidence(`pos:M:${pc(base.target[0])}@0`)).toBe(0);
+    expect(model.evidence(`pos:M:${pc(base.target[2])}@2`)).toBe(1);
+  });
+
+  it('a right answer after the hint button is not a clean hit', () => {
+    seed(63);
+    const [base] = simulate({ exercise: 'single', sessions: 1, perSession: 1, answer: (q) => [pc(q.target[0])] });
+    const aided = { ...base, aided: 1 };
+    expect(units(base)).toEqual([true]);
+    expect(units(aided)).toEqual([false]);
+    expect(outcomes(aided, Infinity).every((o) => o.err === 0.6)).toBe(true);
+    const a = analyze([base, { ...aided, index: 1 }]);
+    expect(a.aided).toBe(1);
+    expect(a.degrees[0].hit).toBe(0.5);
+  });
+});
+
+describe('dictation error types', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('tells a shifted line from a wrong first note and a wrong later note', () => {
+    seed(71);
+    const s2 = { ...DEFAULTS, dictation: { ...DEFAULTS.dictation, length: 2 } };
+    const [base] = simulate({ exercise: 'dictation', s: s2, sessions: 1, perSession: 1, answer: (q) => q.target.map(pc) });
+    const mk = (target: number[], answer: number[], index: number): TrialRec => ({
+      ...base,
+      index,
+      target,
+      answer,
+      correct: target.map((x, i) => pc(x) === answer[i]),
+      allCorrect: target.every((x, i) => pc(x) === answer[i]),
+    });
+    const a = analyze([
+      mk([4, 5], [4, 5], 0), // right
+      mk([4, 5], [2, 3], 1), // both a whole tone low: interval kept
+      mk([4, 5], [9, 5], 2), // first wrong, second right
+      mk([4, 5], [4, 7], 3), // first right, second wrong: right direction, wrong size
+      mk([7, 4], [7, 5], 4), // a third down answered as a second down
+    ]);
+    expect(a.errorTypes).toEqual({ ok: 1, shifted: 1, firstWrong: 1, laterWrong: 2 });
+    expect(a.moves.step.n).toBe(4);
+    expect(a.moves.third.n).toBe(1);
+    expect(a.moveShape.n).toBe(5);
+    expect(a.moveShape.direction).toBe(4); // 9→5 goes down where the line went up
+    expect(a.moveShape.size).toBe(2);
+    expect(a.afterNote.ok.n).toBe(3);
+    expect(a.afterNote.bad.n).toBe(2);
+  });
+});
+
+describe('wilson interval', () => {
+  it('is wide for few answers and narrow for many', () => {
+    const [lo, hi] = wilson(3, 6);
+    expect(hi - lo).toBeGreaterThan(0.5);
+    const [lo2, hi2] = wilson(300, 600);
+    expect(hi2 - lo2).toBeLessThan(0.1);
+    expect(wilson(0, 0)).toEqual([0, 1]);
+    expect(wilson(10, 10)[1]).toBe(1);
   });
 });

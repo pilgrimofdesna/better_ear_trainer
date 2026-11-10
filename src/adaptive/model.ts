@@ -6,7 +6,7 @@
 // clean measurement of that mode ("pairPos 1"). Two blocks can also meet as RR|RR or
 // BB|BB, so the stats classify trials by the trial that actually came before them.
 import type { Selection, SessionRec, TrialRec } from '../data/db';
-import { pc } from '../music/theory';
+import { type Mode, pc } from '../music/theory';
 
 export interface Slot {
   selection: Selection;
@@ -29,12 +29,24 @@ export class BlockSchedule {
 
 // ---- scoring ----
 
-/** False for a note whose answer was shown as a hint: it is entered but never scored. */
-export const scored = (t: Pick<TrialRec, 'hinted'>, i: number) => !t.hinted?.includes(i);
+/**
+ * False for a note that is not scored: its answer was shown as a hint (`hinted`), or the
+ * question asked only for other notes (`unasked`, e.g. "last note only" dictation).
+ */
+export const scored = (t: Pick<TrialRec, 'hinted' | 'unasked'>, i: number) => !t.hinted?.includes(i) && !t.unasked?.includes(i);
 
-/** Scored outcomes of a trial: the trial itself for single notes, each unhinted note for dictation. */
-export const units = (t: TrialRec): boolean[] =>
-  t.exercise === 'single' ? (scored(t, 0) ? [t.allCorrect] : []) : t.correct.filter((_, i) => scored(t, i));
+/** Indices of the notes the user answered, in input order (tInputs follows this order). */
+export const askedNotes = (t: Pick<TrialRec, 'target' | 'unasked'>) => t.target.map((_, i) => i).filter((i) => !t.unasked?.includes(i));
+
+/**
+ * Scored outcomes of a trial: the trial itself for single notes, each scored note for
+ * dictation. An answer given after the hint button (`aided`) is never a clean hit.
+ */
+export const units = (t: TrialRec): boolean[] => {
+  const clean = !t.aided;
+  if (t.exercise === 'single') return scored(t, 0) ? [t.allCorrect && clean] : [];
+  return t.correct.filter((_, i) => scored(t, i)).map((c) => c && clean);
+};
 
 /** Every scored answer right (a mistyped hint note doesn't count). */
 export const trialOk = (t: TrialRec) => units(t).every(Boolean);
@@ -54,15 +66,20 @@ export function withHints(trials: TrialRec[], sessions: SessionRec[]): TrialRec[
 /**
  * Time from each note first sounding to its answer, aligned with `target` (one value for
  * single notes). Measured from the first presentation, so time spent on replays counts as
- * deliberation. NaN where it can't be measured: hinted notes, inputs made before the note
+ * deliberation. NaN where it can't be measured: unscored notes, inputs made before the note
  * sounded, and old records (no tPlays) whose onset a replay overwrote.
  */
 export function noteLatencies(t: TrialRec): number[] {
   const onsetKnown = t.tPlays !== undefined || t.replays + t.contextReplays === 0;
+  const ioi = (t.noteIoi ?? t.noteDur) * 1000; // onset to onset (longer than noteDur when notes are spaced)
+  const asked = askedNotes(t);
   const raw =
     t.exercise === 'single'
       ? [t.tSubmit - t.tAudioStart]
-      : t.target.map((_, i) => (t.tInputs[i] ?? NaN) - (t.tAudioStart + i * t.noteDur * 1000));
+      : t.target.map((_, i) => {
+          const k = asked.indexOf(i);
+          return (k < 0 ? NaN : (t.tInputs[k] ?? NaN)) - (t.tAudioStart + i * ioi);
+        });
   return raw.map((x, i) => (onsetKnown && scored(t, i) && x >= 0 ? x : NaN));
 }
 
@@ -77,40 +94,54 @@ export const latency = (t: TrialRec) => {
 const replayed = (t: TrialRec) => (t.tPlays ? t.tPlays.length > 1 : t.replays + t.contextReplays > 0);
 
 // ---- patterns ----
+//
+// Keys carry the mode (M = major, m = minor): the same pitch class is a different thing to
+// hear in each (6 is easy in major and a chromatic tone in minor). They are always computed
+// from the trial's own fields, so records stored with the older mode-less keys count too.
+//   deg:M:6        degree
+//   reg:M:6@1      degree in a register (single)
+//   tim:M:6@harp   degree in a timbre (single)
+//   ctx:M:6@scale  degree after a kind of context (single)
+//   pos:M:6@2      degree at a melody position (dictation)
+//   int:M:4>5      two-note move (dictation)
+
+export const modeTag = (mode: Mode) => (mode === 'major' ? 'M' : 'm');
+export const tagMode = (tag: string): Mode => (tag === 'm' ? 'minor' : 'major');
 
 export interface Outcome {
   key: string;
   err: number; // 0..1 error weight
 }
 
-export function singlePatterns(t: Pick<TrialRec, 'target' | 'registerOctave' | 'timbre'>, prevPc: number | null): string[] {
+type SingleFields = Pick<TrialRec, 'mode' | 'target' | 'registerOctave' | 'timbre'> & { contextKind?: string; contextPlayed?: boolean };
+
+export function singlePatterns(t: SingleFields): string[] {
+  const m = modeTag(t.mode);
   const p = pc(t.target[0]);
-  const keys = [`deg:${p}`, `reg:${p}@${t.registerOctave}`, `tim:${p}@${t.timbre}`];
-  if (prevPc !== null) keys.push(`trans:${prevPc}>${p}`);
-  return keys;
+  const ctx = t.contextPlayed === false ? 'none' : (t.contextKind ?? 'none');
+  return [`deg:${m}:${p}`, `reg:${m}:${p}@${t.registerOctave}`, `tim:${m}:${p}@${t.timbre}`, `ctx:${m}:${p}@${ctx}`];
 }
 
-/** Dictation keys: degree, two-note interval, and degree at a position (`pos:p@i`). */
-export function dictationPatterns(target: number[]): string[] {
+/** Dictation keys: degree, two-note move, and degree at a position. */
+export function dictationPatterns(target: number[], mode: Mode): string[] {
+  const m = modeTag(mode);
   const keys = new Set<string>();
   target.forEach((s, i) => {
-    keys.add(`deg:${pc(s)}`);
-    keys.add(`pos:${pc(s)}@${i}`);
-    if (i > 0) keys.add(`int:${pc(target[i - 1])}>${pc(s)}`);
+    keys.add(`deg:${m}:${pc(s)}`);
+    keys.add(`pos:${m}:${pc(s)}@${i}`);
+    if (i > 0) keys.add(`int:${m}:${pc(target[i - 1])}>${pc(s)}`);
   });
   return [...keys];
 }
 
-/**
- * Pattern keys a trial exercises. Dictation keys are recomputed from the target so old
- * records get newer pattern families; single-note `trans:` needs the stored list.
- */
-export const trialPatterns = (t: TrialRec) => (t.exercise === 'dictation' ? dictationPatterns(t.target) : t.patterns);
+/** Pattern keys a trial exercises, recomputed from its fields (see the key list above). */
+export const trialPatterns = (t: TrialRec) => (t.exercise === 'dictation' ? dictationPatterns(t.target, t.mode) : singlePatterns(t));
 
 /** Indices of the scored notes that belong to a pattern key (an interval's two notes). */
 export function patternNotes(t: TrialRec, key: string): number[] {
-  if (t.exercise === 'single') return scored(t, 0) && t.patterns.includes(key) ? [0] : [];
-  const [kind, body] = key.split(':');
+  if (t.exercise === 'single') return scored(t, 0) && singlePatterns(t).includes(key) ? [0] : [];
+  const [kind, m, body] = key.split(':');
+  if (m !== modeTag(t.mode) || body === undefined) return [];
   const notes = new Set<number>();
   const pcs = t.target.map(pc);
   if (kind === 'deg') pcs.forEach((p, i) => p === +body && notes.add(i));
@@ -125,28 +156,32 @@ export function patternNotes(t: TrialRec, key: string): number[] {
   return [...notes].filter((i) => scored(t, i)).sort((a, b) => a - b);
 }
 
+const SHAKY = 0.3; // a right answer that was slow or needed a replay
+const AIDED = 0.6; // a right answer after the hint button
+
 /**
- * Error weight for each pattern of a finished trial. Correct answers that were slow or
- * needed a replay count a little. Hinted notes are left out; an interval that starts
- * on a hinted note is scored on its other note.
+ * Error weight for each pattern of a finished trial. Correct answers that were slow,
+ * replayed or hinted count partly. Unscored notes are left out; a two-note move with one
+ * unscored note is scored on its other note.
  */
 export function outcomes(t: TrialRec, slowMs: number): Outcome[] {
-  const shaky = latency(t) > slowMs || replayed(t) ? 0.3 : 0;
+  const soft = t.aided ? AIDED : latency(t) > slowMs || replayed(t) ? SHAKY : 0;
   if (t.exercise === 'single') {
     if (!scored(t, 0)) return [];
-    const err = t.allCorrect ? shaky : 1;
-    return t.patterns.map((key) => ({ key, err }));
+    const err = t.allCorrect ? soft : 1;
+    return singlePatterns(t).map((key) => ({ key, err }));
   }
+  const m = modeTag(t.mode);
   const out: Outcome[] = [];
   t.target.forEach((s, i) => {
     const p = pc(s);
     if (scored(t, i)) {
-      const err = t.correct[i] ? shaky : 1;
-      out.push({ key: `deg:${p}`, err }, { key: `pos:${p}@${i}`, err });
+      const err = t.correct[i] ? soft : 1;
+      out.push({ key: `deg:${m}:${p}`, err }, { key: `pos:${m}:${p}@${i}`, err });
     }
     if (i > 0) {
       const notes = [i - 1, i].filter((j) => scored(t, j));
-      if (notes.length) out.push({ key: `int:${pc(t.target[i - 1])}>${p}`, err: notes.every((j) => t.correct[j]) ? shaky : 1 });
+      if (notes.length) out.push({ key: `int:${m}:${pc(t.target[i - 1])}>${p}`, err: notes.every((j) => t.correct[j]) ? soft : 1 });
     }
   });
   return out;
@@ -187,10 +222,15 @@ interface Stat {
 /** Recency used when choosing questions (the stats page keeps the long memory, 1). */
 export const SELECTION_RECENCY = 0.85;
 
+/** How hard to make a weak-spot question: its error estimate decides the conditions. */
+export type Difficulty = 'easy' | 'mid' | 'hard';
+
 export class WeaknessModel {
   private stats = new Map<string, Stat>();
   private n = 0; // trials seen
   private rts: number[] = [];
+  // conf.get('M:6').get(8): how often (recency-weighted) major ♯4 was answered as ♭6
+  private conf = new Map<string, Map<number, number>>();
 
   constructor(
     history: TrialRec[] = [],
@@ -223,6 +263,16 @@ export class WeaknessModel {
       s.ok = s.ok * this.recency + 1 - o.err;
       this.stats.set(o.key, s);
     }
+    // what each degree gets mistaken for
+    const m = modeTag(t.mode);
+    t.target.forEach((s, i) => {
+      if (!scored(t, i)) return;
+      const key = `${m}:${pc(s)}`;
+      let row = this.conf.get(key);
+      if (!row) this.conf.set(key, (row = new Map()));
+      for (const [a, w] of row) row.set(a, w * this.recency);
+      if (!t.correct[i] && t.answer[i] >= 0) row.set(t.answer[i], (row.get(t.answer[i]) ?? 0) + 1);
+    });
   }
 
   private decayed(key: string): Stat {
@@ -264,6 +314,62 @@ export class WeaknessModel {
   }
 
   /**
+   * Practice at 17% success teaches little, and so does 100%. A pattern that mostly fails is
+   * asked in its easiest conditions first, one that mostly works in its hardest.
+   */
+  difficulty(key: string): Difficulty {
+    const e = this.errorRate(key);
+    return e >= 0.45 ? 'easy' : e <= 0.2 ? 'hard' : 'mid';
+  }
+
+  /**
+   * One of `candidates` (condition keys such as registers of one degree) for the wanted
+   * difficulty: the one that works best, any, or the weakest (Thompson). `prior` nudges
+   * unseen candidates (e.g. chord contexts fix the key more firmly than scales).
+   */
+  pickCondition(candidates: string[], level: Difficulty, prior: (key: string) => number = () => 0): string {
+    if (level === 'hard') return this.pick(candidates);
+    if (level === 'mid') return candidates[Math.floor(Math.random() * candidates.length)];
+    let best: string[] = [];
+    let bestV = Infinity;
+    for (const k of candidates) {
+      const v = this.errorRate(k) + prior(k);
+      if (v < bestV - 1e-9) {
+        bestV = v;
+        best = [k];
+      } else if (Math.abs(v - bestV) <= 1e-9) best.push(k);
+    }
+    return best[Math.floor(Math.random() * best.length)];
+  }
+
+  /**
+   * The degree most often confused with `p` (either way round), drawn in proportion to how
+   * often, among `pool`. Null when there is no real evidence of a confusion.
+   */
+  confuser(mode: Mode, p: number, pool: number[]): number | null {
+    const m = modeTag(mode);
+    const w = pool
+      .filter((x) => x !== p)
+      .map((x) => ({ x, w: (this.conf.get(`${m}:${p}`)?.get(x) ?? 0) + (this.conf.get(`${m}:${x}`)?.get(p) ?? 0) }));
+    const total = w.reduce((a, b) => a + b.w, 0);
+    if (total < 1) return null;
+    let r = Math.random() * total;
+    for (const c of w) {
+      r -= c.w;
+      if (r <= 0) return c.x;
+    }
+    return w[w.length - 1].x;
+  }
+
+  /** What `p` gets answered as, most frequent first (weights are recency-faded counts). */
+  confusions(mode: Mode, p: number): { answer: number; weight: number }[] {
+    return [...(this.conf.get(`${modeTag(mode)}:${p}`) ?? [])]
+      .map(([answer, weight]) => ({ answer, weight }))
+      .filter((c) => c.weight > 0.05)
+      .sort((a, b) => b.weight - a.weight);
+  }
+
+  /**
    * Keys with some evidence, ranked by a cautious error estimate (posterior mean minus two
    * sd) so that sparse keys with a few unlucky misses don't crowd out well-measured
    * weaknesses. `rate` is the posterior mean.
@@ -285,5 +391,60 @@ export class WeaknessModel {
       .sort((x, y) => y.score - x.score)
       .slice(0, limit)
       .map(({ key, rate, n }) => ({ key, rate, n }));
+  }
+}
+
+// ---- re-asking what was just missed ----
+
+export interface Retry {
+  mode: Mode;
+  pc: number;
+  due: number; // question index in the session from which it may be asked again
+  stage: number; // 0 = just missed, 1 = got it once on the re-ask
+  register?: number;
+  timbre?: string;
+}
+
+/**
+ * Missed degrees come back a few questions later in another key (the miss is fresh, the
+ * pitch memory is gone), and once more after a longer gap when that goes well. Lives for
+ * one session; the weakness model carries the long term.
+ */
+export class RetryQueue {
+  private items: Retry[] = [];
+  static readonly SOON = 3;
+  static readonly LATER = 8;
+
+  /** A wrong answer: (re)schedule the degree soon. */
+  miss(mode: Mode, p: number, index: number, cond: { register?: number; timbre?: string } = {}) {
+    this.drop(mode, p);
+    this.items.push({ mode, pc: p, due: index + RetryQueue.SOON, stage: 0, ...cond });
+  }
+
+  /** A re-ask went well: once more after a longer gap, then it is done. */
+  pass(mode: Mode, p: number, index: number) {
+    const it = this.items.find((x) => x.mode === mode && x.pc === p);
+    if (!it) return;
+    if (it.stage >= 1) this.drop(mode, p);
+    else {
+      it.stage = 1;
+      it.due = index + RetryQueue.LATER;
+      delete it.register;
+      delete it.timbre;
+    }
+  }
+
+  private drop(mode: Mode, p: number) {
+    this.items = this.items.filter((x) => !(x.mode === mode && x.pc === p));
+  }
+
+  /** The longest-waiting due item whose mode and degree are allowed right now. */
+  due(index: number, allowed: (mode: Mode, p: number) => boolean): Retry | null {
+    const ready = this.items.filter((x) => x.due <= index && allowed(x.mode, x.pc)).sort((a, b) => a.due - b.due);
+    return ready[0] ?? null;
+  }
+
+  get size() {
+    return this.items.length;
   }
 }

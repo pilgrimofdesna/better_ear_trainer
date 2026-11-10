@@ -122,6 +122,22 @@ function drone(): ContextPhrase {
   };
 }
 
+/**
+ * V–i after a minor scale or arpeggio. The natural minor scale has the same notes as its
+ * relative major and a bare minor triad says nothing about 6 and 7, so on their own they
+ * fix the tonic weakly; the dominant with its leading tone settles it.
+ */
+function minorTail(events: NoteEvent[], from: number): number {
+  const beat = uniform(0.5, 0.65);
+  const tV = from + 0.15;
+  const ti = tV + beat;
+  events.push({ semi: -5, t: tV, dur: beat * 0.95, vel: 0.5 });
+  for (const s of [2, 7, 11]) events.push({ semi: s, t: tV, dur: beat * 0.95, vel: 0.38 });
+  events.push({ semi: -12, t: ti, dur: beat * 2, vel: 0.5 });
+  for (const s of [3, 7, 12]) events.push({ semi: s, t: ti, dur: beat * 2, vel: 0.38 });
+  return ti + beat * 1.4;
+}
+
 function scale(mode: Mode): ContextPhrase {
   const sc = [...SCALES[mode], 12];
   const down = Math.random() < 0.5;
@@ -133,7 +149,9 @@ function scale(mode: Mode): ContextPhrase {
   if (!down) events.push({ semi: shift, t: notes.length * step + step, dur: step * 3, vel: 0.5 });
   else events[events.length - 1].dur = step * 3;
   const end = events[events.length - 1];
-  return { kind: 'scale', label: down ? '스케일 하행' : '스케일 상행', events, length: end.t + end.dur + 0.4 };
+  const label = down ? '스케일 하행' : '스케일 상행';
+  if (mode === 'minor') return { kind: 'scale', label: label + ' + V–i', events, length: minorTail(events, end.t + end.dur) };
+  return { kind: 'scale', label, events, length: end.t + end.dur + 0.4 };
 }
 
 function arpeggio(mode: Mode): ContextPhrase {
@@ -148,11 +166,12 @@ function arpeggio(mode: Mode): ContextPhrase {
   const events = shape.map((s, i) => ({ semi: s + shift, t: i * step, dur: step * 1.2, vel: 0.5 }));
   events[events.length - 1].dur = step * 3;
   const end = events[events.length - 1];
+  if (mode === 'minor') return { kind: 'arpeggio', label: '토닉 아르페지오 + V–i', events, length: minorTail(events, end.t + end.dur) };
   return { kind: 'arpeggio', label: '토닉 아르페지오', events, length: end.t + end.dur + 0.4 };
 }
 
-export function makeContext(mode: Mode, kinds: ContextKind[]): ContextPhrase {
-  const kind = pick(kinds.length ? kinds : (['cadence'] as ContextKind[]));
+export function makeContext(mode: Mode, kinds: ContextKind[], only?: ContextKind): ContextPhrase {
+  const kind = only ?? pick(kinds.length ? kinds : (['cadence'] as ContextKind[]));
   switch (kind) {
     case 'cadence':
       return cadence(mode);

@@ -3,7 +3,7 @@
 // accuracy spread across tonic height / register / timbre. Notes whose answer was shown
 // as a hint are never scored.
 import type { Selection, TrialRec } from '../data/db';
-import { pc } from '../music/theory';
+import { type Mode, pc } from '../music/theory';
 import { WeaknessModel, noteLatencies, patternNotes, scored, trialOk, trialPatterns, units } from './model';
 
 export interface Rate {
@@ -12,6 +12,97 @@ export interface Rate {
 }
 const rate = (): Rate => ({ ok: 0, n: 0 });
 export const pct = (r: Rate) => (r.n ? r.ok / r.n : NaN);
+
+/** 95% Wilson interval of a proportion: how far the true rate may sit from ok/n. */
+export function wilson(ok: number, n: number): [number, number] {
+  if (!n) return [0, 1];
+  const z = 1.96;
+  const p = ok / n;
+  const d = 1 + (z * z) / n;
+  const mid = (p + (z * z) / (2 * n)) / d;
+  const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
+  return [Math.max(0, mid - half), Math.min(1, mid + half)];
+}
+
+const medianOf = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : NaN);
+
+// ---- per-degree mastery ----
+
+/**
+ * solid: right and quick · slow: right but worked out · confused: mostly mistaken for one
+ * other degree · learning / weak: not reliable yet · sparse: too few answers to say.
+ */
+export type Stage = 'solid' | 'slow' | 'confused' | 'learning' | 'weak' | 'sparse';
+
+export interface MasteryRow {
+  mode: Mode;
+  pc: number;
+  n: number;
+  hit: number; // unaided hit rate
+  lo: number; // 95% interval of hit
+  hi: number;
+  fa: number; // pressed when it was another degree
+  guessed: boolean; // pressed far more often than the other degrees when wrong: a "when unsure" answer
+  medianRt: number; // of right answers, ms
+  top: { answer: number; share: number } | null; // what it is most often mistaken for (share of its errors)
+  stage: Stage;
+}
+
+/** A right answer within this time counts as "heard at once" rather than worked out. */
+export function fastThreshold(trials: TrialRec[]): number {
+  const ok: number[] = [];
+  for (const t of trials) noteLatencies(t).forEach((ms, j) => Number.isFinite(ms) && t.correct[j] && ok.push(ms));
+  const m = medianOf(ok);
+  return Number.isFinite(m) ? Math.min(5000, Math.max(1500, 1.5 * m)) : 2500;
+}
+
+export function mastery(trials: TrialRec[]): MasteryRow[] {
+  const fastMs = fastThreshold(trials);
+  const rows: MasteryRow[] = [];
+  for (const mode of ['major', 'minor'] as const) {
+    const ts = trials.filter((t) => t.mode === mode);
+    if (!ts.length) continue;
+    const g = Array.from({ length: 12 }, () => ({ n: 0, hit: 0, offeredNot: 0, fa: 0, rts: [] as number[], conf: new Map<number, number>() }));
+    for (const t of ts) {
+      const lat = noteLatencies(t);
+      t.target.forEach((s, j) => {
+        if (!scored(t, j)) return;
+        const p = pc(s);
+        const ans = t.answer[j];
+        g[p].n++;
+        if (ans === p) {
+          if (!t.aided) g[p].hit++;
+          if (Number.isFinite(lat[j])) g[p].rts.push(lat[j]);
+        } else g[p].conf.set(ans, (g[p].conf.get(ans) ?? 0) + 1);
+        for (const c of t.choiceSet) {
+          if (c === p) continue;
+          g[c].offeredNot++;
+          if (ans === c) g[c].fa++;
+        }
+      });
+    }
+    const fas = g.filter((x) => x.offeredNot >= 20).map((x) => x.fa / x.offeredNot);
+    const base = medianOf(fas);
+    g.forEach((x, p) => {
+      if (!x.n && !x.offeredNot) return;
+      const hit = x.n ? x.hit / x.n : NaN;
+      const [lo, hi] = wilson(x.hit, x.n);
+      const fa = x.offeredNot ? x.fa / x.offeredNot : 0;
+      const errors = [...x.conf.values()].reduce((a, b) => a + b, 0);
+      const best = [...x.conf.entries()].sort((a, b) => b[1] - a[1])[0];
+      const top = best && errors ? { answer: best[0], share: best[1] / errors } : null;
+      const medianRt = medianOf(x.rts);
+      let stage: Stage;
+      if (x.n < 6) stage = 'sparse';
+      else if (hit >= 0.85) stage = Number.isFinite(medianRt) && medianRt <= fastMs ? 'solid' : 'slow';
+      else if (best && best[1] >= 3 && top!.share >= 0.4) stage = 'confused';
+      else stage = hit >= 0.6 ? 'learning' : 'weak';
+      const guessed = x.fa >= 4 && fa >= 0.06 && Number.isFinite(base) && fa >= 2.5 * Math.max(base, 0.01);
+      rows.push({ mode, pc: p, n: x.n, hit, lo, hi, fa, guessed, medianRt, top, stage });
+    });
+  }
+  return rows;
+}
 
 /** Outcomes (true = correct) of the scored notes that belong to any of the keys, each note once. */
 export function patternHits(t: TrialRec, keys: string[]): boolean[] {
@@ -141,7 +232,7 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
       chanceN++;
       const g = get(target);
       g.n++;
-      if (ans === target) g.hit++;
+      if (ans === target && !t.aided) g.hit++; // an answer after the hint button is not a clean hit
       if (Number.isFinite(lat[j])) g.rts.push(lat[j]);
       get(ans).pressed++;
       for (const c of t.choiceSet) {
@@ -153,7 +244,7 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
       confusion.set(`${target}>${ans}`, (confusion.get(`${target}>${ans}`) ?? 0) + 1);
     });
   });
-  const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : NaN);
+  const median = medianOf;
   const degrees: DegreeRow[] = [...deg.entries()]
     .filter(([, g]) => g.n > 0)
     .map(([p, g]) => {
@@ -200,9 +291,52 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     tonic: group((t) => TONIC_BANDS[tonicBand(t.tonicHz)], (t) => tonicBand(t.tonicHz)),
     register: group((t) => `${t.registerOctave >= 0 ? '+' : ''}${t.registerOctave} 옥타브`, (t) => t.registerOctave),
     timbre: group((t) => t.timbre),
-    context: group((t) => (t.contextPlayed ? (t.contextKind ?? '?') : '맥락 없음')),
+    context: group((t) => (t.contextPlayed ? (t.contextKind ?? '?') + (t.contextLabel?.includes('V–i') && t.contextKind !== 'cadence' ? '+tail' : '') : '맥락 없음')),
     drone: group((t) => (t.drone ? '드론 있음' : '드론 없음')),
+    mode: group((t) => (t.mode === 'major' ? '장조' : '단조')),
+    answerMode: group((t) => (t.unasked?.length ? '마지막 음만' : '모든 음')),
+    gap: group((t) => (t.noteGap === 'rest' ? '음 사이 쉼' : t.noteGap === 'tonic' ? '음 사이 으뜸음' : '붙여서')),
   };
+
+  // ---- speed: heard at once vs worked out ----
+  const fastMs = fastThreshold(all);
+  const speed = { fast: rate(), slow: rate() };
+  all.forEach((t, i) => {
+    if (!use(i)) return;
+    noteLatencies(t).forEach((ms, j) => Number.isFinite(ms) && add(ms <= fastMs ? speed.fast : speed.slow, [t.correct[j] && !t.aided]));
+  });
+
+  // ---- dictation: where a melody goes wrong ----
+  // shifted: the first note is wrong but every move between the answers is right, i.e. the
+  // line was heard as intervals from a misplaced start rather than against the tonic.
+  const errorTypes = { ok: 0, shifted: 0, firstWrong: 0, laterWrong: 0 };
+  const moves = { step: rate(), third: rate(), leap: rate() };
+  const moveShape = { n: 0, direction: 0, size: 0 }; // of the answered moves: right direction, right size
+  const afterNote = { ok: rate(), bad: rate() }; // a note's accuracy after the previous note was right / wrong
+  all.forEach((t, i) => {
+    if (!use(i) || t.exercise !== 'dictation' || t.target.length < 2) return;
+    const full = t.target.every((_, j) => scored(t, j));
+    if (full) {
+      const moveOk = t.target.every((s, j) => j === 0 || pc(t.answer[j] - t.answer[j - 1]) === pc(s - t.target[j - 1]));
+      if (t.correct.every(Boolean)) errorTypes.ok++;
+      else if (!t.correct[0]) errorTypes[moveOk ? 'shifted' : 'firstWrong']++;
+      else errorTypes.laterWrong++;
+    }
+    for (let j = 1; j < t.target.length; j++) {
+      if (!scored(t, j)) continue;
+      const d = t.target[j] - t.target[j - 1];
+      if (d !== 0) add(moves[Math.abs(d) <= 2 ? 'step' : Math.abs(d) <= 4 ? 'third' : 'leap'], [t.correct[j]]);
+      if (!scored(t, j - 1)) continue;
+      add(t.correct[j - 1] ? afterNote.ok : afterNote.bad, [t.correct[j]]);
+      if (d !== 0 && Math.abs(d) <= 6) {
+        const ai = ((((t.answer[j] - t.answer[j - 1]) % 12) + 18) % 12) - 6;
+        moveShape.n++;
+        if (Math.sign(ai) === Math.sign(d)) moveShape.direction++;
+        if (ai === d) moveShape.size++;
+      }
+    }
+  });
+  const aided = all.filter((t, i) => use(i) && t.aided).length;
 
   // ---- sequential effects (one-step memory assumption) ----
   // Only random questions that follow a random question: their content doesn't depend on
@@ -228,6 +362,13 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     conditions,
     sequential: { afterOk, afterBad },
     weak,
+    speed,
+    fastMs,
+    errorTypes,
+    moves,
+    moveShape,
+    afterNote,
+    aided,
   };
 }
 

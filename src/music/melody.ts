@@ -16,6 +16,15 @@ export interface MelodyOptions {
   maxLeap?: number; // semitones
   low?: number; // lowest semi relative to tonic
   high?: number;
+  /**
+   * Share of lines that contain a chromatic degree, when the pool holds the whole scale
+   * plus chromatic tones. The other lines are drawn from the scale tones only. Undefined:
+   * every chromatic pool degree is required in 1/|pool| of the lines (and may turn up in
+   * the rest), which made over half of all short lines open on a chromatic note.
+   */
+  chromaticShare?: number;
+  /** 0 = mostly stepwise (the old behaviour), 1 = leaps as likely as steps. */
+  leapBias?: number;
 }
 
 export interface Melody {
@@ -25,15 +34,15 @@ export interface Melody {
   keyMargin: number; // combined context+melody margin
 }
 
-type Opts = Required<MelodyOptions>;
+type Opts = Required<Omit<MelodyOptions, 'chromaticShare'>>;
 
-const weightOf = (interval: number) => {
+const weightOf = (interval: number, leap = 0) => {
   const a = Math.abs(interval);
   if (a === 0) return 0.25;
-  if (a <= 2) return 3;
-  if (a <= 4) return 1.6;
-  if (a <= 7) return 0.8;
-  return 0.35;
+  if (a <= 2) return 3 - 1.8 * leap;
+  if (a <= 4) return 1.6 + 0.8 * leap;
+  if (a <= 7) return 0.8 + 1.2 * leap;
+  return 0.35 + 0.3 * leap;
 };
 
 function weightedPick<T>(items: T[], weights: number[]): T {
@@ -151,7 +160,7 @@ function attempt(o: Opts, plan: Plan): number[] | null {
       return plan.free || inScale(s, o.mode) || !seq.slice(-3).some((x) => !inScale(x, o.mode));
     });
     if (!cands.length) return null;
-    seq.push(weightedPick(cands, cands.map((s) => weightOf(s - prev))));
+    seq.push(weightedPick(cands, cands.map((s) => weightOf(s - prev, o.leapBias))));
   }
   if (plan.free) return seq;
   // longer melodies keep returning to tonic-chord tones (or the scale tones standing in for them)
@@ -184,13 +193,20 @@ export function keyStats(semis: number[], mode: Mode) {
 }
 
 export function generateMelody(opts: MelodyOptions, maxAttempts = 400): Melody {
-  const pool = [...new Set(opts.pool.map(pc))];
-  const o: Opts = { maxLeap: 7, low: -5, high: 19, ...opts, pool: pool.length ? pool : [...SCALES[opts.mode]] };
+  const all = [...new Set(opts.pool.map(pc))];
+  const whole = all.length ? all : [...SCALES[opts.mode]];
+  const chromatic = whole.filter((p) => !inScale(p, opts.mode));
+  // A set share only makes sense when chromatic tones are a colour on top of the whole
+  // scale; in a sparse custom set every degree is there to be asked.
+  const shared = opts.chromaticShare !== undefined && chromatic.length > 0 && SCALES[opts.mode].every((p) => whole.includes(p));
+  const withChromatic = shared && Math.random() < opts.chromaticShare!;
+  const pool = shared && !withChromatic ? whole.filter((p) => inScale(p, opts.mode)) : whole;
+  const o: Opts = { maxLeap: 7, low: -5, high: 19, leapBias: 0, ...opts, pool };
   const plan = makePlan(o);
   // The key check prefers plain diatonic lines, so a chromatic button would hardly ever be
   // asked. Draw one pool degree; if it is chromatic and can be placed, the line must contain
-  // it, so every chromatic degree in the pool turns up in at least 1/|pool| of the lines.
-  const drawn = pick(o.pool);
+  // it. With a share set, a "chromatic" line draws from the chromatic degrees only.
+  const drawn = pick(withChromatic ? chromatic : o.pool);
   const want = !inScale(drawn, o.mode) && placeable(o, plan).includes(drawn) ? drawn : null;
   let best: Melody | null = null; // best line containing `want`
   let pass: Melody | null = null; // best line of any kind that passes the key check

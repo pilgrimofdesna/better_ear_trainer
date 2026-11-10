@@ -241,3 +241,23 @@ describe('context pool', () => {
     }
   });
 });
+
+describe('minor contexts', () => {
+  it('a minor scale or arpeggio ends with V–i, leading tone included', () => {
+    for (const kind of ['scale', 'arpeggio'] as const) {
+      for (let i = 0; i < 20; i++) {
+        const c = makeContext('minor', [kind]);
+        expect(c.label).toContain('V–i');
+        const pcs = c.events.map((e) => pc(e.semi));
+        expect(pcs).toContain(11);
+        const lastT = Math.max(...c.events.map((e) => e.t));
+        const lastChord = c.events.filter((e) => e.t === lastT).map((e) => pc(e.semi)).sort((a, b) => a - b);
+        expect([...new Set(lastChord)]).toEqual([0, 3, 7]);
+        expect(c.length).toBeGreaterThan(lastT);
+        expect(rankKeys(pcWeights(c.events))[0]).toMatchObject({ tonic: 0, mode: 'minor' });
+        const major = makeContext('major', [kind]);
+        expect(major.label).not.toContain('V–i');
+      }
+    }
+  });
+});
