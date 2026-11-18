@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Mode, resolutionPath, pc, inScale, SCALES, TONIC_TRIAD } from './theory';
 import { rankKeys, pcWeights } from './keyfinder';
-import { generateMelody, transitionOk, keyStats, resolutionSteps } from './melody';
+import { generateMelody, transitionOk, keyStats, resolutionSteps, tendency } from './melody';
 import { makeContext } from './context';
 
 describe('theory', () => {
@@ -87,7 +87,11 @@ describe('melody generator', () => {
           first.add(pc(m.semis[0]));
           last.add(pc(m.semis[length - 1]));
           m.semis.forEach((x) => all.add(pc(x)));
-          for (let j = 1; j < length; j++) expect(transitionOk(m.semis[j - 1], m.semis[j], mode)).toBe(true);
+          // short lines also allow the leaning semitone up (♯4→5), which transitionOk bars in long ones
+          for (let j = 1; j < length; j++) {
+            const [a, b] = [m.semis[j - 1], m.semis[j]];
+            expect(transitionOk(a, b, mode) || (!inScale(a, mode) && b - a === 1 && inScale(b, mode))).toBe(true);
+          }
         }
         expect(all.size).toBe(12); // every degree gets asked
         expect(first.size).toBeGreaterThanOrEqual(10);
@@ -152,7 +156,7 @@ describe('melody generator', () => {
             // a chromatic note always moves to a scale tone, by the strict rule whenever the
             // pool allows it, otherwise to the nearest scale tone the pool has
             expect(inScale(b, mode)).toBe(true);
-            if (strictlyResolvable(a, pool, mode)) expect(transitionOk(a, b, mode)).toBe(true);
+            if (strictlyResolvable(a, pool, mode)) expect(transitionOk(a, b, mode) || (length <= 3 && b - a === 1)).toBe(true);
             else expect(Math.abs(b - a)).toBeLessThanOrEqual(6);
           }
         }
@@ -258,6 +262,42 @@ describe('minor contexts', () => {
         const major = makeContext('major', [kind]);
         expect(major.label).not.toContain('V–i');
       }
+    }
+  });
+});
+
+describe('chromatic notes resolve the way they lean', () => {
+  it('names the conventional direction', () => {
+    expect([1, 3, 6, 8, 10].map((p) => tendency(p, 'major'))).toEqual([-1, -1, 1, -1, -1]);
+    expect([1, 4, 6, 9, 11].map((p) => tendency(p, 'minor'))).toEqual([-1, 1, 1, 1, 1]);
+    expect(tendency(4, 'major')).toBe(0);
+  });
+
+  it('in two-note lines ♯4 goes to 5 most of the time, and the other way sometimes', () => {
+    const next = new Map<string, number>();
+    for (let i = 0; i < 3000; i++) {
+      const m = generateMelody({ mode: 'major', length: 2, pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], chromaticShare: 1 });
+      const [a, b] = m.semis;
+      if (inScale(a, 'major')) continue;
+      const k = pc(a) + '>' + pc(b);
+      next.set(k, (next.get(k) ?? 0) + 1);
+    }
+    const share = (from: number, to: number) => {
+      const all = [...next].filter(([k]) => k.startsWith(from + '>')).reduce((x, [, n]) => x + n, 0);
+      return (next.get(from + '>' + to) ?? 0) / all;
+    };
+    expect(share(6, 7)).toBeGreaterThan(0.45); // fi → sol
+    expect(share(6, 5)).toBeGreaterThan(0.1); // fi → fa still happens
+    expect(share(8, 7)).toBeGreaterThan(0.5); // le → sol
+    expect(share(8, 9)).toBeGreaterThan(0.03); // le → la is possible now
+    expect(share(1, 0)).toBeGreaterThan(0.45); // ra → do
+    expect(share(10, 9)).toBeGreaterThan(0.45); // te → la
+  });
+
+  it('long lines still never use ♯4→5', () => {
+    for (let i = 0; i < 150; i++) {
+      const m = generateMelody({ mode: 'major', length: 5, pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], chromaticShare: 1 });
+      for (let j = 1; j < 5; j++) expect(transitionOk(m.semis[j - 1], m.semis[j], 'major')).toBe(true);
     }
   });
 });

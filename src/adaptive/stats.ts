@@ -295,7 +295,7 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     drone: group((t) => (t.drone ? '드론 있음' : '드론 없음')),
     mode: group((t) => (t.mode === 'major' ? '장조' : '단조')),
     answerMode: group((t) => (t.unasked?.length ? '마지막 음만' : '모든 음')),
-    gap: group((t) => (t.noteGap === 'rest' ? '음 사이 쉼' : t.noteGap === 'tonic' ? '음 사이 으뜸음' : '붙여서')),
+    gap: group((t) => (t.noteGap === 'rest' ? '음 사이 쉼' : t.noteGap === 'tonic' ? '음 사이 으뜸음' : t.noteGap === 'pause' ? '음 사이 긴 쉼 (2.5초)' : '붙여서')),
   };
 
   // ---- speed: heard at once vs worked out ----

@@ -21,7 +21,7 @@ export interface Settings {
     droneFade: boolean; // fade it out over the session
     chromaticShare: number; // 0..1 share of melodies that contain a chromatic degree
     leapBias: number; // 0 = mostly steps, 1 = leaps as likely as steps
-    gap: 'none' | 'rest' | 'tonic'; // between melody notes: nothing, a rest, or a soft tonic
+    gap: 'none' | 'rest' | 'tonic' | 'pause'; // between melody notes: nothing, a rest, or a soft tonic
     answer: 'all' | 'last' | 'mix'; // which notes are asked for
   };
   contextEvery: number; // play context before every Nth question (1 = always)

@@ -75,10 +75,12 @@ export function transitionOk(a: number, b: number, mode: Mode): boolean {
  * tone (♯4→5 in {1, ♯4, 5}); otherwise the nearest scale tone (♭3→1 in major {1, ♭3, 5}).
  * Empty only when the pool has no scale tone at all.
  */
-export function resolutionSteps(p: number, pool: number[], mode: Mode): number[] {
+export function resolutionSteps(p: number, pool: number[], mode: Mode, short = false): number[] {
   const scaleTones = pool.filter((q) => inScale(q, mode));
   const onto = (ds: number[]) => ds.filter((d) => scaleTones.includes(pc(p + d)));
-  const strict = [...onto([-2, -1, 2]), ...onto([1]).filter((d) => pc(p + d) === 0)];
+  // In a line of two or three notes a single ♯4→5 cannot move the key, and it is the
+  // resolution the ear expects, so the upward semitone is allowed there.
+  const strict = [...onto([-2, -1, 2]), ...onto([1]).filter((d) => short || pc(p + d) === 0)];
   if (strict.length) return strict;
   const lean = onto([1]);
   if (lean.length) return lean;
@@ -88,6 +90,17 @@ export function resolutionSteps(p: number, pool: number[], mode: Mode): number[]
   }
   return [];
 }
+
+/**
+ * The conventional resolution of a chromatic degree, in semitones: raised tones rise,
+ * lowered tones fall. Major: ♭2↓ ♭3↓ ♯4↑ ♭6↓ ♭7↓. Minor: ♭2↓ ♯3↑ ♯4↑ ♯6↑ ♯7↑.
+ */
+export function tendency(p: number, mode: Mode): number {
+  if (inScale(p, mode)) return 0;
+  const up = mode === 'major' ? p === 6 : p !== 1;
+  return up ? 1 : -1;
+}
+const TENDENCY_WEIGHT = 3; // about two of three chromatic notes resolve the conventional way
 
 const SHORT = 3; // lines this short skip the tonic-chord framing and the key check
 
@@ -121,7 +134,7 @@ function makePlan(o: Opts, forceFree = false): Plan {
     ends: short && scaleTones.length ? scaleTones : triad.length ? triad : scaleTones.length ? scaleTones : o.pool,
     anyStart: short,
     free: forceFree || !scaleTones.length,
-    steps: new Map(chromatic.map((p) => [p, resolutionSteps(p, o.pool, o.mode)])),
+    steps: new Map(chromatic.map((p) => [p, resolutionSteps(p, o.pool, o.mode, short)])),
     open: [],
   };
   // work back from the last note, so a line never walks into a dead end (e.g. a chromatic
@@ -160,7 +173,9 @@ function attempt(o: Opts, plan: Plan): number[] | null {
       return plan.free || inScale(s, o.mode) || !seq.slice(-3).some((x) => !inScale(x, o.mode));
     });
     if (!cands.length) return null;
-    seq.push(weightedPick(cands, cands.map((s) => weightOf(s - prev, o.leapBias))));
+    // a chromatic note mostly goes the way it leans (♯4 up to 5, ♭6 down to 5, ♭2 to 1, ♭7 to 6)
+    const lean = inScale(prev, o.mode) ? 0 : tendency(pc(prev), o.mode);
+    seq.push(weightedPick(cands, cands.map((s) => weightOf(s - prev, o.leapBias) * (lean && s - prev === lean ? TENDENCY_WEIGHT : 1))));
   }
   if (plan.free) return seq;
   // longer melodies keep returning to tonic-chord tones (or the scale tones standing in for them)

@@ -32,7 +32,7 @@ export interface Question extends Reference {
   registerOctave: number;
   noteDur: number;
   noteIoi: number; // onset to onset; longer than noteDur when the notes are spaced
-  gap: 'none' | 'rest' | 'tonic';
+  gap: 'none' | 'rest' | 'tonic' | 'pause';
   unasked: number[]; // target indices that are played but not asked for
   choiceSet: number[];
   degreePool: number[];
@@ -63,7 +63,9 @@ export function droneLevelAt(level: number, fade: boolean, index: number): numbe
 }
 
 /** Onset-to-onset time as a multiple of the note length, for each kind of gap. */
-export const GAP_IOI = { none: 1, rest: 1.7, tonic: 2 } as const;
+export const GAP_IOI = { none: 1, rest: 1.7, tonic: 2, pause: 1 } as const;
+/** "긴 쉼": silence between the notes, long enough for the first note's echo to fade. */
+export const PAUSE_SECONDS = 2.5;
 
 // Chords and a held tonic fix the key more firmly than a scale or a bare arpeggio, so an
 // untried context of those kinds is assumed a little easier.
@@ -273,7 +275,7 @@ export function buildQuestion(a: BuildArgs): Question {
     target: melody.semis,
     registerOctave: Math.floor(melody.semis[0] / 12),
     noteDur,
-    noteIoi: noteDur * GAP_IOI[gap],
+    noteIoi: gap === 'pause' ? noteDur + PAUSE_SECONDS : noteDur * GAP_IOI[gap],
     gap,
     unasked: lastOnly ? melody.semis.map((_, i) => i).slice(0, -1) : [],
     choiceSet: pool,

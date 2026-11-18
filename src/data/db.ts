@@ -5,7 +5,7 @@ import type { Mode } from '../music/theory';
 import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
 
-export const APP_VERSION = '0.9.0';
+export const APP_VERSION = '0.9.1';
 
 export type Exercise = 'single' | 'dictation';
 export type Selection = 'random' | 'biased';
@@ -49,7 +49,7 @@ export interface TrialRec {
   hinted?: number[]; // indices of target notes whose answer was shown as a hint (not scored)
   unasked?: number[]; // indices of target notes the question did not ask for (answer -1, not scored)
   noteIoi?: number; // seconds from one note's onset to the next (noteDur when absent)
-  noteGap?: 'none' | 'rest' | 'tonic'; // what sat between the melody notes
+  noteGap?: 'none' | 'rest' | 'tonic' | 'pause'; // what sat between the melody notes
   // ---- selection (hidden from the user) ----
   selection: Selection;
   blockPos: number; // 0..3 inside the 4-question block

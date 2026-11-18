@@ -238,6 +238,7 @@ export function SettingsPage() {
               ['none', '붙여서'],
               ['rest', '쉼'],
               ['tonic', '으뜸음'],
+              ['pause', '긴 쉼 2.5초'],
             ] as const
           ).map(([v, name]) => (
             <button class={`chip ${(s.dictation.gap ?? 'none') === v ? 'on' : ''}`} onClick={() => patch((x) => (x.dictation.gap = v))}>
