@@ -5,7 +5,7 @@ import type { Mode } from '../music/theory';
 import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
 
-export const APP_VERSION = '0.9.1';
+export const APP_VERSION = '0.10.0';
 
 export type Exercise = 'single' | 'dictation';
 export type Selection = 'random' | 'biased';
@@ -47,6 +47,9 @@ export interface TrialRec {
   targetHz?: number[]; // exact frequency of each target note (since v0.2; derivable from tonicHz + target)
   registerOctave: number; // octave of the (first) target relative to the tonic
   hinted?: number[]; // indices of target notes whose answer was shown as a hint (not scored)
+  octaveMode?: boolean; // the octave was asked too (each move up or down with equal chance)
+  answerSemis?: (number | null)[]; // octave mode: answers as semitones, first note's octave = 0..11 (null = not asked)
+  octaveOk?: boolean[]; // octave mode: degree and octave both right
   unasked?: number[]; // indices of target notes the question did not ask for (answer -1, not scored)
   noteIoi?: number; // seconds from one note's onset to the next (noteDur when absent)
   noteGap?: 'none' | 'rest' | 'tonic' | 'pause'; // what sat between the melody notes

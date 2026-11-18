@@ -66,6 +66,13 @@ function ExerciseOptions({ which }: { which: 'single' | 'dictation' }) {
       </div>
       {which === 'dictation' && (
         <div class="row">
+          <button class={`chip ${settings.value.dictation.octave ? 'on' : ''}`} onClick={() => patch((s) => (s.dictation.octave = !s.dictation.octave))}>
+            옥타브까지 답하기
+          </button>
+        </div>
+      )}
+      {which === 'dictation' && (
+        <div class="row">
           <span class="muted small">음 개수</span>
           {[2, 3, 4, 5, 6, 8].map((n) => (
             <button class={`chip ${settings.value.dictation.length === n ? 'on' : ''}`} onClick={() => patch((s) => (s.dictation.length = n))}>

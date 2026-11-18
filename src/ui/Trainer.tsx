@@ -59,6 +59,8 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
   const [marks, setMarks] = useState<PadMark>({});
   const [result, setResult] = useState<boolean[] | null>(null);
   const [compared, setCompared] = useState(false);
+  const [blocks, setBlocks] = useState<number[]>([]); // octave block of each entered answer
+  const [octOk, setOctOk] = useState<boolean[] | null>(null); // octave mode: degree and octave both right
   const [tally, setTally] = useState({ n: 0, ok: 0, streak: 0 });
 
   const r = useRef({
@@ -96,15 +98,19 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     // (e.g. right after 다음 or the auto-advance) can't act on the previous question's state
     phase: 'loading' as Phase,
     input: [] as number[],
+    blocks: [] as number[],
+    answerSemis: [] as (number | null)[], // octave mode: the answer just given, first note's octave = 0..11
   });
 
   const setPhase = (p: Phase) => {
     r.current.phase = p;
     setPhaseState(p);
   };
-  const setInputs = (xs: number[]) => {
+  const setInputs = (xs: number[], bs: number[] = []) => {
     r.current.input = xs;
+    r.current.blocks = bs;
     setInput(xs);
+    setBlocks(bs);
   };
 
   const later = (ms: number, fn: () => void) => r.current.timers.push(window.setTimeout(fn, ms));
@@ -252,6 +258,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     setInputs([]);
     setMarks({});
     setResult(null);
+    setOctOk(null);
     setCompared(false);
     play(question, !!question.context);
   }
@@ -267,7 +274,13 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     const asked = askedOf(question);
     const answer = question.target.map((_, i) => (asked.includes(i) ? entered[asked.indexOf(i)] : -1));
     const correct = question.target.map((t, i) => asked.includes(i) && pc(t) === answer[i]);
-    const allCorrect = asked.every((i) => correct[i]);
+    // Octave mode: the first answer may sit in any octave block and anchors the rest; a note
+    // is fully right when its degree is right and it is in the right octave from there.
+    const base = 12 * Math.floor(question.target[0] / 12);
+    const anchor = asked.includes(0) ? (st.blocks[0] ?? 0) : 0;
+    const answerSemis = question.target.map((_, i) => (asked.includes(i) ? answer[i] + 12 * ((st.blocks[asked.indexOf(i)] ?? 0) - anchor) : null));
+    const octaveOk = question.target.map((t, i) => correct[i] && (!question.octave || answerSemis[i] === t - base));
+    const allCorrect = asked.every((i) => octaveOk[i]);
     const cmp = !allCorrect && (settings.value.autoCompare ?? true);
     const sessionId = (await st.sessionId)!;
     const rec: TrialRec = {
@@ -306,6 +319,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
       // the first-note hint shows slot 0's answer, so that note had no real choice
       hinted: exercise === 'dictation' && settings.value.dictation.firstHint && asked.includes(0) ? [0] : [],
       unasked: question.unasked,
+      ...(question.octave ? { octaveMode: true, answerSemis, octaveOk } : {}),
       tPresented: st.tPresented,
       tAudioStart: st.pres.tAudioStart,
       tAudioEnd: st.pres.tAudioEnd,
@@ -331,6 +345,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     st.history.push(rec);
     st.model.add(rec);
     st.answer = answer;
+    st.answerSemis = question.octave ? answerSemis : [];
     // a missed degree comes back a few questions later in another key
     const missed = asked.find((i) => !correct[i]);
     if (missed !== undefined) {
@@ -344,6 +359,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     st.prevTargetPc = pc(question.target[question.target.length - 1]);
     const clean = allCorrect && !st.aided;
     setResult(correct);
+    setOctOk(question.octave ? octaveOk : null);
     setCompared(cmp);
     setTally((t) => ({ n: t.n + 1, ok: t.ok + (clean ? 1 : 0), streak: clean ? t.streak + 1 : 0 }));
     setPhase('feedback');
@@ -388,16 +404,24 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
   }
 
   /** The melody with the user's answers in place, each put in the octave nearest the real note. */
-  const answerLine = (question: Question, answer: number[]) => question.target.map((t, i) => (answer[i] < 0 ? t : nearest(answer[i], t)));
+  const answerLine = (question: Question, answer: number[]) => {
+    const st = r.current;
+    const base = 12 * Math.floor(question.target[0] / 12);
+    return question.target.map((t, i) => {
+      if (answer[i] < 0) return t;
+      const exact = question.octave ? st.answerSemis[i] : null; // octave mode: play it where it was put
+      return exact !== null && exact !== undefined ? exact + base : nearest(answer[i], t);
+    });
+  };
 
-  function pick(p: number) {
+  function pick(p: number, block = 0) {
     const st = r.current;
     if (!q) return;
     if (st.phase === 'feedback') {
       // audition any degree in the current key after answering (and stop the auto-advance)
       cancelAdvance();
       st.probes++;
-      const oct = q.exercise === 'single' ? q.registerOctave : 0;
+      const oct = q.exercise === 'single' ? q.registerOctave : q.octave ? Math.floor(q.target[0] / 12) + block : 0;
       playEvents([{ semi: p + 12 * oct, t: 0, dur: 0.8, vel: 0.7 }], q.tonicHz, q.timbre, { delay: 0.01 });
       return;
     }
@@ -405,7 +429,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     st.tInputs.push(wall());
     navigator.vibrate?.(8);
     const nextInput = [...st.input, p];
-    setInputs(nextInput);
+    setInputs(nextInput, [...st.blocks, block]);
     if (nextInput.length >= askedOf(q).length) void submit(q, nextInput);
   }
 
@@ -413,7 +437,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     const st = r.current;
     if (st.phase === 'feedback' || !st.input.length) return;
     st.tInputs.pop();
-    setInputs(st.input.slice(0, -1));
+    setInputs(st.input.slice(0, -1), st.blocks.slice(0, -1));
   }
 
   function replay(withContext: boolean) {
@@ -553,7 +577,10 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
   const hearing = phase === 'context' || phase === 'listening';
   const name = (semi: number) => labelFor(settings.value.label ?? 'degree', semi, (q?.mode ?? 'major') as Mode, q?.tonicPc ?? 0);
   const asked = q ? askedOf(q) : [];
-  const askedResult = result ? asked.map((i) => result[i]) : null;
+  // octave mode: a note with the right name in the wrong octave is not a full answer
+  const askedResult = result ? asked.map((i) => (octOk ? octOk[i] : result[i])) : null;
+  const octMark = (rel: number) => (rel > 0 ? '▴'.repeat(rel) : rel < 0 ? '▾'.repeat(-rel) : '');
+  const anchorBlock = asked.includes(0) ? (blocks[0] ?? 0) : 0;
 
   return (
     <div class="page">
@@ -621,7 +648,8 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
                 const k = asked.indexOf(i);
                 const free = k < 0; // played but not asked for
                 const filled = !free && k < input.length;
-                const cls = free ? 'free' : result ? (result[i] ? 'good' : 'bad') : filled ? 'filled' : k === input.length ? 'cur' : '';
+                const cls = free ? 'free' : result ? (octOk ? (octOk[i] ? 'good' : result[i] ? 'half' : 'bad') : result[i] ? 'good' : 'bad') : filled ? 'filled' : k === input.length ? 'cur' : '';
+                const wrong = result && !free && (octOk ? !octOk[i] : !result[i]);
                 return (
                   <div
                     class={`slot ${filled ? 'filled' : ''} ${cls}`}
@@ -635,13 +663,21 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
                       {free ? (
                         <span class="muted">{result ? name(t) : '♪'}</span>
                       ) : filled ? (
-                        name(input[k])
+                        <>
+                          {name(input[k])}
+                          {q!.octave && <span class="om">{octMark((blocks[k] ?? 0) - anchorBlock)}</span>}
+                        </>
                       ) : i === 0 && settings.value.dictation.firstHint ? (
                         <span class="muted">{name(t)}</span>
                       ) : (
                         ''
                       )}
-                      {result && !free && !result[i] && <span class="fix">{name(t)}</span>}
+                      {wrong && (
+                        <span class="fix">
+                          {name(t)}
+                          {q!.octave && octMark(Math.floor((t - 12 * Math.floor(q!.target[0] / 12)) / 12))}
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
@@ -655,8 +691,12 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
                 : hearing
                   ? '듣는 중'
                   : asked.length < q!.target.length
-                    ? '마지막 음만 답하세요'
-                    : '순서대로 입력하세요'}
+                    ? q!.octave
+                      ? '마지막 음만 답하세요 (첫 음이 가운데 옥타브)'
+                      : '마지막 음만 답하세요'
+                    : q!.octave
+                      ? '순서대로, 옥타브까지 입력하세요 (건반을 좌우로 넘겨요)'
+                      : '순서대로 입력하세요'}
             </div>
             {askedResult && !askedResult.every(Boolean) && (
               <div class="row">
@@ -696,7 +736,16 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
               </button>
             </div>
           )}
-          <DegreePad choices={q.choiceSet} mode={q.mode} tonicPc={q.tonicPc} onPick={pick} marks={marks} disabled={phase === 'context'} />
+          <DegreePad
+            choices={q.choiceSet}
+            mode={q.mode}
+            tonicPc={q.tonicPc}
+            onPick={pick}
+            marks={marks}
+            disabled={phase === 'context'}
+            octaves={q.octave ? [-1, 0, 1] : undefined}
+            resetKey={q}
+          />
         </>
       )}
     </div>

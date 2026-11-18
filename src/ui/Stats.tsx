@@ -487,6 +487,9 @@ export function Stats() {
                 <Bars rows={a.conditions.answerMode} />
                 <h3>음 사이</h3>
                 <Bars rows={a.conditions.gap} />
+                <h3>옥타브 답하기 (막대는 음 이름 정답률)</h3>
+                <Bars rows={a.conditions.octaveMode} />
+                {a.octave.n > 0 && <Bars rows={[{ k: '음 이름을 맞힌 음 중 위·아래도 맞힌 비율', r: a.octave }]} />}
               </>
             )}
           </div>

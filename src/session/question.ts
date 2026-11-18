@@ -34,6 +34,7 @@ export interface Question extends Reference {
   noteIoi: number; // onset to onset; longer than noteDur when the notes are spaced
   gap: 'none' | 'rest' | 'tonic' | 'pause';
   unasked: number[]; // target indices that are played but not asked for
+  octave: boolean; // the answer must name the octave too
   choiceSet: number[];
   degreePool: number[];
   biasPattern?: string;
@@ -188,6 +189,7 @@ export function buildQuestion(a: BuildArgs): Question {
       noteIoi: noteDur,
       gap: 'none',
       unasked: [],
+      octave: false,
       choiceSet: pool,
       degreePool: pool,
       biasPattern: plan?.pattern,
@@ -260,6 +262,8 @@ export function buildQuestion(a: BuildArgs): Question {
     }
   }
   melody ??= generateMelody(opts);
+  const octave = !!s.dictation.octave && length > 1;
+  if (octave) melody = { ...melody, semis: freeContour(melody.semis) };
   const noteDur = uniform(0.45, 0.7);
   const gap = length > 1 ? s.dictation.gap : 'none';
   const lastOnly = length > 1 && (s.dictation.answer === 'last' || (s.dictation.answer === 'mix' && Math.random() < 0.5));
@@ -278,6 +282,7 @@ export function buildQuestion(a: BuildArgs): Question {
     noteIoi: gap === 'pause' ? noteDur + PAUSE_SECONDS : noteDur * GAP_IOI[gap],
     gap,
     unasked: lastOnly ? melody.semis.map((_, i) => i).slice(0, -1) : [],
+    octave,
     choiceSet: pool,
     degreePool: pool,
     biasPattern,
@@ -286,6 +291,28 @@ export function buildQuestion(a: BuildArgs): Question {
     melodyKeyRank: melody.keyRank,
     melodyAttempts: melody.attempts,
   };
+}
+
+/**
+ * The same degrees with every move sent up or down by a coin flip, so the degree names say
+ * nothing about direction (sol to re may rise a fifth or fall a fourth). A repeated degree
+ * stays put. All notes stay within an octave of the first, and the line is then moved by
+ * whole octaves into a comfortable register.
+ */
+export function freeContour(semis: number[]): number[] {
+  const out = [semis[0]];
+  for (let i = 1; i < semis.length; i++) {
+    const prev = out[i - 1];
+    const up = (((pc(semis[i]) - pc(prev)) % 12) + 12) % 12;
+    if (up === 0) {
+      out.push(prev);
+      continue;
+    }
+    const [a, b] = Math.random() < 0.5 ? [prev + up, prev + up - 12] : [prev + up - 12, prev + up];
+    out.push(Math.abs(a - out[0]) <= 12 ? a : b);
+  }
+  const shift = -12 * Math.floor((Math.min(...out) + 5) / 12);
+  return out.map((x) => x + shift);
 }
 
 export const firstPc = (q: Question) => pc(q.target[0]);

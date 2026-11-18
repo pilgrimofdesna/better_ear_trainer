@@ -260,6 +260,13 @@ export function SettingsPage() {
             </button>
           ))}
         </div>
+        <label class="field">
+          <span>옥타브까지 답하기</span>
+          <input type="checkbox" checked={!!s.dictation.octave} onChange={() => patch((x) => (x.dictation.octave = !x.dictation.octave))} />
+        </label>
+        <p class="muted small">
+          켜면 건반이 세 옥타브로 늘어나 좌우로 넘겨요. 음마다 위로 갈지 아래로 갈지가 반반이라(sol 다음 re가 올라갈 수도 내려갈 수도 있어요) 이름만으로는 방향을 알 수 없어요. 첫 음은 어느 옥타브에 눌러도 되고, 그 뒤 음은 첫 음 기준으로 맞는 옥타브에 눌러야 정답이에요.
+        </p>
         <p class="muted small">"쉼"과 "으뜸음"은 앞 음의 기억을 흐리게 해서, 다음 음을 앞 음이 아니라 으뜸음에 대고 듣게 도와요. "마지막 음만"은 앞 음은 흘려듣고 끝 음의 자리만 답하는 연습이에요.</p>
         <label class="field">
           <span>드론 음량</span>

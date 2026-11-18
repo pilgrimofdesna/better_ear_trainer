@@ -294,6 +294,7 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     context: group((t) => (t.contextPlayed ? (t.contextKind ?? '?') + (t.contextLabel?.includes('V–i') && t.contextKind !== 'cadence' ? '+tail' : '') : '맥락 없음')),
     drone: group((t) => (t.drone ? '드론 있음' : '드론 없음')),
     mode: group((t) => (t.mode === 'major' ? '장조' : '단조')),
+    octaveMode: group((t) => (t.octaveMode ? '옥타브까지 답함' : '음 이름만')),
     answerMode: group((t) => (t.unasked?.length ? '마지막 음만' : '모든 음')),
     gap: group((t) => (t.noteGap === 'rest' ? '음 사이 쉼' : t.noteGap === 'tonic' ? '음 사이 으뜸음' : t.noteGap === 'pause' ? '음 사이 긴 쉼 (2.5초)' : '붙여서')),
   };
@@ -338,6 +339,13 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
   });
   const aided = all.filter((t, i) => use(i) && t.aided).length;
 
+  // ---- octave answering: of the notes whose degree was right, how many had the octave too ----
+  const octave = rate();
+  all.forEach((t, i) => {
+    if (!use(i) || !t.octaveMode || !t.octaveOk) return;
+    t.target.forEach((_, j) => j > 0 && scored(t, j) && t.correct[j] && add(octave, [t.octaveOk![j]]));
+  });
+
   // ---- sequential effects (one-step memory assumption) ----
   // Only random questions that follow a random question: their content doesn't depend on
   // history and no mode switch is involved, so a gap between the bars comes from the user,
@@ -369,6 +377,7 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     moveShape,
     afterNote,
     aided,
+    octave,
   };
 }
 

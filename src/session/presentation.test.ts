@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DRONE_FADE_QUESTIONS, buildQuestion, droneLevelAt, noPresentation, notePlayback } from './question';
+import { DRONE_FADE_QUESTIONS, buildQuestion, droneLevelAt, freeContour, noPresentation, notePlayback } from './question';
 import { WeaknessModel } from '../adaptive/model';
 import { DEFAULTS } from '../settings';
 import { pc } from '../music/theory';
@@ -104,5 +104,43 @@ describe('drone questions', () => {
     const q = build('single', false, false);
     expect(q.drone).toBe(false);
     expect(q.choiceSet).toContain(0);
+  });
+});
+
+describe('free contour (octave mode)', () => {
+  it('sends each move up or down about equally, within an octave of the first note', () => {
+    let up = 0;
+    let down = 0;
+    for (let i = 0; i < 2000; i++) {
+      const out = freeContour([7, 2]); // sol → re
+      expect(out.map(pc)).toEqual([7, 2]);
+      expect(Math.abs(out[1] - out[0])).toBeLessThanOrEqual(12);
+      expect(Math.min(...out)).toBeGreaterThanOrEqual(-5);
+      if (out[1] > out[0]) up++;
+      else down++;
+    }
+    expect(up / 2000).toBeGreaterThan(0.44);
+    expect(down / 2000).toBeGreaterThan(0.44);
+    // longer lines never drift more than an octave from the first note
+    for (let i = 0; i < 300; i++) {
+      const out = freeContour([0, 4, 7, 11, 2, 9, 5, 0]);
+      for (const x of out) expect(Math.abs(x - out[0])).toBeLessThanOrEqual(12);
+      expect(out.map(pc)).toEqual([0, 4, 7, 11, 2, 9, 5, 0]);
+    }
+    expect(freeContour([4, 4])).toEqual([4, 4]);
+  });
+
+  it('octave questions are flagged and keep their degrees', () => {
+    const q = buildQuestion({
+      exercise: 'dictation',
+      s: { ...DEFAULTS, dictation: { ...DEFAULTS.dictation, length: 3, octave: true } },
+      slot: { selection: 'random', blockPos: 0, pairPos: 0 },
+      model: new WeaknessModel(),
+      index: 0,
+      prevRef: null,
+      prevTargetPc: null,
+    });
+    expect(q.octave).toBe(true);
+    expect(q.patterns.length).toBeGreaterThan(0);
   });
 });

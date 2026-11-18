@@ -228,3 +228,17 @@ select {
 .dim { opacity: 0.5; }
 .stack { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: rgba(143, 199, 255, 0.12); }
 .stack > span { display: block; height: 100%; }
+
+/* ---- octave blocks: one keyboard per octave, swiped sideways ---- */
+.octaves { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; -webkit-overflow-scrolling: touch; }
+.octblock { flex: 0 0 90%; scroll-snap-align: center; border: 1px solid var(--line); border-radius: 14px; padding: 6px 6px 8px; }
+.octname { font-size: 12px; color: var(--muted); text-align: center; padding: 2px 0 6px; }
+.octblock.octlo { background: rgba(150, 110, 230, 0.13); border-color: rgba(170, 130, 255, 0.4); }
+.octblock.octlo .deg { border-color: rgba(170, 130, 255, 0.45); }
+.octblock.octmid { background: rgba(143, 199, 255, 0.07); }
+.octblock.octhi { background: rgba(246, 215, 122, 0.1); border-color: rgba(246, 215, 122, 0.45); }
+.octblock.octhi .deg { border-color: rgba(246, 215, 122, 0.5); }
+.octblock .deg { height: 56px; font-size: 19px; }
+.octblock .pad.keys .deg.acc { height: 48px; font-size: 16px; }
+.slot.half { border-color: #ffc878; color: #ffc878; }
+.slot .om { font-size: 12px; margin-left: 1px; }

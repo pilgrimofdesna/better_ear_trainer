@@ -23,6 +23,7 @@ export interface Settings {
     leapBias: number; // 0 = mostly steps, 1 = leaps as likely as steps
     gap: 'none' | 'rest' | 'tonic' | 'pause'; // between melody notes: nothing, a rest, or a soft tonic
     answer: 'all' | 'last' | 'mix'; // which notes are asked for
+    octave: boolean; // answer the octave too; every move goes up or down with equal chance
   };
   contextEvery: number; // play context before every Nth question (1 = always)
   contextKinds: ContextKind[];
@@ -40,7 +41,7 @@ export interface Settings {
 
 export const DEFAULTS: Settings = {
   single: { preset: 'diatonic', custom: [], modes: ['major'], octaves: [-1, 0, 1], drone: false, droneMix: false },
-  dictation: { preset: 'diatonic', custom: [], modes: ['major'], length: 4, maxLeap: 7, firstHint: false, drone: false, droneMix: false, droneLevel: 0.5, droneFade: false, chromaticShare: 0.3, leapBias: 0.5, gap: 'none', answer: 'all' },
+  dictation: { preset: 'diatonic', custom: [], modes: ['major'], length: 4, maxLeap: 7, firstHint: false, drone: false, droneMix: false, droneLevel: 0.5, droneFade: false, chromaticShare: 0.3, leapBias: 0.5, gap: 'none', answer: 'all', octave: false },
   contextEvery: 1,
   contextKinds: ['cadence', 'drone', 'scale', 'arpeggio'],
   timbres: ['glass', 'epiano', 'musicbox', 'harp', 'flute'],
