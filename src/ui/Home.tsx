@@ -1,7 +1,12 @@
+import type { ComponentChildren } from 'preact';
 import { go } from './App';
 import { settings, patch, type ExerciseSettings } from '../settings';
 import type { DegreePreset, Mode } from '../music/theory';
+import { CHORD_NAMES } from '../music/chords';
+import type { Exercise } from '../data/db';
 import { audio } from '../audio/engine';
+import { CHORD_CHIPS, PLAY_NAMES, chordChipOn, chordSummary, dictationSummary, singleSummary, toggleChordChip } from './homeSummary';
+import './home.css';
 
 const PRESETS: { id: DegreePreset; name: string }[] = [
   { id: 'triad', name: '1·3·5' },
@@ -85,11 +90,75 @@ function ExerciseOptions({ which }: { which: 'single' | 'dictation' }) {
   );
 }
 
-export function Home() {
-  const start = (r: 'single' | 'dictation') => {
+const PLAYS = ['block', 'arp', 'mix'] as const;
+
+function ChordOptions() {
+  const c = settings.value.chord;
+  return (
+    <>
+      <div class="row">
+        {CHORD_CHIPS.map((chip) => (
+          <button class={`chip ${chordChipOn(c.qualities, chip) ? 'on' : ''}`} onClick={() => patch((s) => (s.chord.qualities = toggleChordChip(s.chord.qualities, chip)))}>
+            {CHORD_NAMES[chip]}
+          </button>
+        ))}
+      </div>
+      <div class="row">
+        <button class={`chip ${c.inversions ? 'on' : ''}`} onClick={() => patch((s) => (s.chord.inversions = !s.chord.inversions))}>
+          자리바꿈 포함
+        </button>
+      </div>
+      <div class="row">
+        <span class="muted small">들려주기</span>
+        {PLAYS.map((id) => (
+          <button class={`chip ${c.play === id ? 'on' : ''}`} onClick={() => patch((s) => (s.chord.play = id))}>
+            {PLAY_NAMES[id]}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/**
+ * One exercise on Home: the title with 시작 beside it, then one line that says the options
+ * in play. That line is a button; it opens the option chips under it, in one card at a time.
+ */
+function Launcher({ which, title, summary, children }: { which: Exercise; title: string; summary: string; children: ComponentChildren }) {
+  const open = settings.value.homeOpen === which; // undefined in settings saved before v0.11: every card closed
+  const optionsId = `home-options-${which}`;
+  const start = () => {
     audio(); // unlock audio inside the tap
-    go(r);
+    go(which);
   };
+  return (
+    <div class="card launcher">
+      <div class="spread">
+        <h2>{title}</h2>
+        <button class="primary" aria-label={`${title} 시작`} onClick={start}>
+          시작
+        </button>
+      </div>
+      <button
+        class="launch-summary"
+        aria-expanded={open ? 'true' : 'false'}
+        aria-controls={optionsId}
+        onClick={() => patch((s) => (s.homeOpen = s.homeOpen === which ? null : which))}
+      >
+        <span class="line">{summary}</span>
+        <span class="caret" aria-hidden="true">
+          {open ? '▴' : '▾'}
+        </span>
+      </button>
+      <div id={optionsId} class="launch-opts" hidden={!open}>
+        {open && children}
+      </div>
+    </div>
+  );
+}
+
+export function Home() {
+  const s = settings.value;
   return (
     <div class="page">
       <div class="brand">
@@ -100,27 +169,15 @@ export function Home() {
         </div>
       </div>
 
-      <div class="card">
-        <div class="spread">
-          <h2>개별 음 맞추기</h2>
-          <span class="muted small">맥락 → 한 음 → 몇 도?</span>
-        </div>
+      <Launcher which="single" title="개별 음 맞추기" summary={singleSummary(s)}>
         <ExerciseOptions which="single" />
-        <button class="primary" onClick={() => start('single')}>
-          시작
-        </button>
-      </div>
-
-      <div class="card">
-        <div class="spread">
-          <h2>멜로딕 딕테이션</h2>
-          <span class="muted small">맥락 → 멜로디 → 순서대로</span>
-        </div>
+      </Launcher>
+      <Launcher which="dictation" title="멜로딕 딕테이션" summary={dictationSummary(s)}>
         <ExerciseOptions which="dictation" />
-        <button class="primary" onClick={() => start('dictation')}>
-          시작
-        </button>
-      </div>
+      </Launcher>
+      <Launcher which="chord" title="코드 성질 맞추기" summary={chordSummary(s)}>
+        <ChordOptions />
+      </Launcher>
 
       <div class="row">
         <button class="grow" onClick={() => go('stats')}>

@@ -18,6 +18,23 @@
 
 기록은 **기기별 브라우저에** 저장돼요. PC에서 푼 기록과 폰에서 푼 기록은 따로 쌓이고, 한쪽에서 백업을 내보내 다른 쪽에서 가져오면 합쳐져요. 같은 백업을 여러 번 가져와도 중복되지 않아요.
 
+## 안드로이드 앱 (APK)
+
+웹앱을 Capacitor로 감싼 앱이에요. 앱 이름은 Stellar Ear, 패키지는 `io.github.pilgrimofdesna.stellarear`.
+
+- **설치**: `app-debug.apk`를 폰에 옮기고 파일 앱에서 열기. 처음 한 번 "출처를 알 수 없는 앱 설치"를 그 파일 앱에 허용해야 해요. 디버그 키로 서명돼 있어서 Play 프로텍트가 경고를 띄울 수 있어요 (그래도 설치를 누르면 돼요).
+- **기록은 앱 안에 따로 쌓여요.** Claude 링크(아티팩트)나 브라우저의 기록과는 별개예요. 링크에서 **설정 → 백업 내보내기**로 파일을 받아 앱의 **백업 가져오기**로 넣으면 합쳐져요. 앱의 **백업 내보내기**는 공유 창을 열어요 (드라이브, 파일, 메신저로 보내기).
+- **뒤로 가기**: 어느 화면에서든 홈으로, 홈에서는 앱을 내려요.
+
+빌드 (PC에 Android Studio가 있어야 해요):
+
+```bash
+npm run build && npx cap sync android
+cd android && ./gradlew assembleDebug   # → android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+`JAVA_HOME`은 Android Studio에 든 JDK(`C:Program FilesAndroidAndroid Studiojbr`)를 가리키면 돼요. `@capacitor/filesystem`이 Java 21 도구를 요구하지만 `android/build.gradle`이 그 요구를 실행 중인 JDK로 돌려요 (바이트코드는 Java 21 그대로).
+
 ## 개발
 
 ```bash
@@ -40,4 +57,7 @@ npm run build
 | `src/adaptive/model.ts` | 4문제 블록(랜덤 2 + 편향 2), 장/단조별 약점 패턴 베타 모델, 혼동 짝, 난이도 조절, 틀린 음 다시 내기 |
 | `src/adaptive/stats.ts` | 랜덤 vs 약점 비교, 찍기 보정(오경보율, d′), 음별 숙련 단계, 딕테이션 오류 유형, 신뢰 구간 |
 | `src/data/db.ts` | IndexedDB 추가 전용 기록, gzip 보관, 백업과 기기 간 병합 |
-| `src/ui/` | 화면 (홈, 훈련, 통계, 설정, 밤하늘 배경) |
+| `src/music/chords.ts` | 3화음 성질 6종(Maj, min, dim, aug, sus4, sus2), 자리바꿈, 답 버튼 |
+| `src/session/chordQuestion.ts`, `src/adaptive/chord.ts` | 코드 문제 출제(근음·음역·음색·들려주기), 코드별 약점 모델과 통계 |
+| `src/data/native.ts` | 안드로이드 앱에서만: 백업 공유, 뒤로 가기 |
+| `src/ui/` | 화면 (홈, 훈련, 코드 훈련, 통계, 설정, 밤하늘 배경) |

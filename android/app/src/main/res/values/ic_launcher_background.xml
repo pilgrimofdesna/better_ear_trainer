@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#0B1230</color>
+    <!-- the page's own background (the bg colour in styles.css), so no light frame shows before or behind it -->
+    <color name="stellar_night">#05070F</color>
+</resources>

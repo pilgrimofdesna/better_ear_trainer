@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { go } from './App';
 import { DegreePad, type PadMark } from './DegreePad';
 import { skyFlash } from './sky';
-import { settings } from '../settings';
+import { rememberExercise, settings } from '../settings';
 import { audio, audioDiag, playEvents, setDrone, stopAll, wallClock, setVolume } from '../audio/engine';
 import { buildQuestion, noPresentation, notePlayback, type Question } from '../session/question';
 import { BlockSchedule, RetryQueue, SELECTION_RECENCY, WeaknessModel, withHints } from '../adaptive/model';
-import { addFollowup, addTrial, allTrials, db, endSession, startSession, voidTrial, type Exercise, type TrialRec } from '../data/db';
+import { addFollowup, addTrial, allTrials, db, endSession, startSession, voidTrial, type DegreeExercise, type TrialRec } from '../data/db';
 import { type Mode, SCALES, labelFor, freqOf, pc, resolutionPath } from '../music/theory';
 import type { NoteEvent, ContextPhrase } from '../music/context';
 
@@ -52,7 +52,7 @@ function questionEvents(q: Question): { events: NoteEvent[]; first: number; last
 /** The degree `p` placed in the octave nearest to `near`. */
 const nearest = (p: number, near: number) => near + ((((p - pc(near)) % 12) + 18) % 12) - 6;
 
-export function Trainer({ exercise }: { exercise: Exercise }) {
+export function Trainer({ exercise }: { exercise: DegreeExercise }) {
   const [phase, setPhaseState] = useState<Phase>('loading');
   const [q, setQ] = useState<Question | null>(null);
   const [input, setInput] = useState<number[]>([]);
@@ -155,6 +155,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
 
   useEffect(() => {
     setVolume(settings.value.volume);
+    rememberExercise(exercise);
     // storage can be blocked (private mode, sandboxed frame); training still works without it
     r.current.sessionId = startSession(exercise, settings.value).catch(() => -1);
     void r.current.sessionId

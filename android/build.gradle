@@ -1,0 +1,52 @@
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+
+buildscript {
+    
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.4.1'
+        classpath 'com.google.gms:google-services:4.5.0'
+
+        // NOTE: Do not place your application dependencies here; they belong
+        // in the individual module build.gradle files
+    }
+}
+
+apply from: "variables.gradle"
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+// Stellar Ear: build with the JDK that runs Gradle, whatever toolchain a plugin asks for.
+// @capacitor/filesystem declares `kotlin { jvmToolchain(21) }`, which makes Gradle look for an
+// installed Java 21. Android Studio 2026.x only ships JDK 25 (its JBR) and automatic JDK downloads
+// are switched off in gradle.properties, so that request fails with
+// "Cannot find a Java installation on your machine ... matching: {languageVersion=21 ...}".
+// The request is redirected to the running JDK here; the bytecode level is unchanged, because
+// every module still sets compileOptions source/targetCompatibility to Java 21.
+// Remove this block once a Java 21 JDK is installed, or once the plugin stops pinning a toolchain.
+subprojects { sub ->
+    sub.afterEvaluate {
+        def javaExtension = sub.extensions.findByType(JavaPluginExtension)
+        if (javaExtension == null) {
+            return
+        }
+        def requested = javaExtension.toolchain.languageVersion.getOrNull()
+        def running = JavaLanguageVersion.of(JavaVersion.current().majorVersion)
+        if (requested != null && requested != running) {
+            logger.lifecycle("${sub.path}: Java toolchain ${requested} requested, using the running JDK ${running} instead")
+            javaExtension.toolchain.languageVersion = running
+        }
+    }
+}
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}

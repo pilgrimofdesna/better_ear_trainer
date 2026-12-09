@@ -1,0 +1,82 @@
+// The second line of each Home card (the options in play, in a few words) and the chord
+// chips that line stands for. No DOM and no signals in here: everything takes the settings.
+import type { Settings } from '../settings';
+import { CHORD_NAMES, QUALITIES, answerButtons, type ChordAnswer, type Quality } from '../music/chords';
+import type { DegreePreset, Mode } from '../music/theory';
+
+const PRESET_NAMES: Record<DegreePreset, string> = {
+  triad: '1·3·5',
+  diatonic: '다이아토닉',
+  chromatic: '크로매틱',
+  custom: '직접 선택',
+};
+
+// always major first, whatever order the chips were tapped in
+const MODE_NAMES: readonly (readonly [Mode, string])[] = [
+  ['major', '장조'],
+  ['minor', '단조'],
+];
+
+export const PLAY_NAMES: Record<Settings['chord']['play'], string> = {
+  block: '동시에',
+  arp: '펼쳐서',
+  mix: '섞기',
+};
+
+/** What the single and dictation cards share. */
+type DegreeOptions = Pick<Settings['single'], 'preset' | 'modes' | 'drone' | 'droneMix'>;
+
+// A part that is off, or a value this version does not know, is left out.
+const line = (parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' · ');
+
+const presetAndModes = (ex: DegreeOptions) => [
+  PRESET_NAMES[ex.preset],
+  MODE_NAMES.filter(([m]) => ex.modes.includes(m))
+    .map(([, name]) => name)
+    .join('+'),
+];
+
+// the same precedence as the drone chips: "always" wins over "mix"
+const drone = (ex: DegreeOptions) => `드론 ${ex.drone ? '항상' : ex.droneMix ? '섞기' : '끔'}`;
+
+/** `크로매틱 · 장조+단조 · 드론 끔` */
+export function singleSummary(s: Settings): string {
+  return line([...presetAndModes(s.single), drone(s.single)]);
+}
+
+/** `다이아토닉 · 장조 · 3음 · 옥타브까지 · 드론 끔` */
+export function dictationSummary(s: Settings): string {
+  const d = s.dictation;
+  return line([...presetAndModes(d), `${d.length}음`, d.octave && '옥타브까지', drone(d)]);
+}
+
+/**
+ * `Maj min dim aug sus · 기본 위치만 · 동시에`. The chords are named as the answer buttons
+ * will be, so with sus4 and sus2 answered apart the line says `sus4 sus2`.
+ */
+export function chordSummary(s: Settings): string {
+  const c = s.chord;
+  const names = answerButtons(c.qualities, c.splitSus)
+    .map((a) => CHORD_NAMES[a])
+    .join(' ');
+  return line([names, c.inversions ? '자리바꿈 포함' : '기본 위치만', PLAY_NAMES[c.play]]);
+}
+
+/** The chips of the chord card: five, because sus4 and sus2 go on and off together. */
+export type ChordChip = Exclude<ChordAnswer, 'sus4' | 'sus2'>;
+
+export const CHORD_CHIPS: readonly ChordChip[] = ['maj', 'min', 'dim', 'aug', 'sus'];
+
+const chipOf = (q: Quality): ChordChip => (q === 'sus4' || q === 'sus2' ? 'sus' : q);
+
+export const chordChipOn = (qualities: readonly Quality[], chip: ChordChip): boolean => qualities.some((q) => chipOf(q) === chip);
+
+/**
+ * The qualities in play after a tap on a chip, in the order of QUALITIES. Two chips always
+ * stay on (one chord alone is no question): a tap that would leave fewer changes nothing.
+ */
+export function toggleChordChip(qualities: readonly Quality[], chip: ChordChip): Quality[] {
+  const next = chordChipOn(qualities, chip) ? qualities.filter((q) => chipOf(q) !== chip) : [...qualities, ...QUALITIES.filter((q) => chipOf(q) === chip)];
+  if (CHORD_CHIPS.filter((c) => chordChipOn(next, c)).length < 2) return [...qualities];
+  return QUALITIES.filter((q) => next.includes(q));
+}

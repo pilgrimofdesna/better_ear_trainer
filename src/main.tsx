@@ -3,6 +3,7 @@ import './styles.css';
 import { App } from './ui/App';
 import { startSky } from './ui/sky';
 import { archiveOldTrials, requestPersistence } from './data/db';
+import { isNative } from './data/native';
 
 startSky(document.getElementById('sky') as HTMLCanvasElement);
 render(<App />, document.getElementById('app')!);
@@ -11,7 +12,9 @@ void requestPersistence();
 // keep the live table small; older trials move into gzip archives (nothing is dropped)
 void archiveOldTrials(20000).catch(() => {});
 
-if ('serviceWorker' in navigator && import.meta.env.PROD && window.isSecureContext) {
+// The Android app serves its files from the APK itself; a worker there could keep serving
+// the old files after an update.
+if ('serviceWorker' in navigator && import.meta.env.PROD && window.isSecureContext && !isNative()) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 } else if ('serviceWorker' in navigator && import.meta.env.DEV) {
   // `npm run serve` and the dev server share localhost:5173; keep the preview's worker out of dev

@@ -1,0 +1,30 @@
+/* ---- home: launcher cards ---- */
+/* 12 px at the sides, not the card's 16: the longest summary line needs the width. No bottom
+   padding: the card ends with the summary line (a button down to the edge) or the options. */
+.card.launcher { padding: 12px 12px 0; gap: 0; }
+.launcher .primary { min-width: 96px; min-height: 48px; padding: 10px 18px; }
+
+/* The whole second line is one button, out to the card's edges. The tracking is a little
+   tight so that the longest line (dictation with every part: 301 px in Noto Sans KR at
+   normal tracking) fits beside the caret in the 306 px a 360 px screen leaves; the ellipsis
+   is a guard for wider fonts and never takes the caret. */
+button.launch-summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  margin: 0 -12px;
+  padding: 0 8px 0 12px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  letter-spacing: -0.02em;
+  word-spacing: -1px;
+  text-align: left;
+}
+.launch-summary .line { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.launch-summary .caret { flex: none; }
+
+.launch-opts { display: flex; flex-direction: column; gap: 12px; padding: 2px 0 14px; }
+.launch-opts[hidden] { display: none; }

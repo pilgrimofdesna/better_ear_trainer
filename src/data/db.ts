@@ -4,10 +4,13 @@ import Dexie, { type Table } from 'dexie';
 import type { Mode } from '../music/theory';
 import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
+import type { ChordAnswer, ChordPlay, Quality } from '../music/chords';
 
-export const APP_VERSION = '0.10.0';
+export const APP_VERSION = '0.11.0';
 
-export type Exercise = 'single' | 'dictation';
+/** The degree exercises: a key context, then notes to place in that key. */
+export type DegreeExercise = 'single' | 'dictation';
+export type Exercise = DegreeExercise | 'chord';
 export type Selection = 'random' | 'biased';
 
 export interface SessionRec {
@@ -21,10 +24,11 @@ export interface SessionRec {
   audio?: unknown; // audio path at session start (latencies, context state), since v0.5
 }
 
+/** One answered question of a degree exercise. */
 export interface TrialRec {
   id?: number;
   sessionId: number;
-  exercise: Exercise;
+  exercise: DegreeExercise;
   index: number; // within session
   // ---- question setup (degrees of freedom) ----
   mode: Mode;
@@ -84,6 +88,64 @@ export interface TrialRec {
   glitchInfo?: unknown; // audio path and what was playing when reported
 }
 
+/**
+ * One answered chord question (since v0.11). It lives in the same table as the degree
+ * trials and is told apart by its exercise field; the fields every trial shares (session, index,
+ * tPresented, tSubmit) are what backup, import and archiving rely on.
+ */
+export interface ChordTrialRec {
+  id?: number;
+  sessionId: number;
+  exercise: 'chord';
+  task: 'quality'; // which chord question this is
+  index: number; // within session
+  // ---- question setup (degrees of freedom) ----
+  qualityPool: Quality[]; // qualities the question could use
+  choices: ChordAnswer[]; // answer buttons offered
+  splitSus: boolean; // sus2 and sus4 were separate answers
+  rootPc: number; // 0 = C
+  detuneCents: number; // real-valued offset of the whole chord
+  refHz: number; // the root in register 0; notes are semitones above it
+  registerOctave: number; // octave of the root above refHz
+  timbre: TimbreId;
+  play: ChordPlay; // struck together or rolled from the bottom
+  rollStep?: number; // rolled: seconds between note onsets
+  dur: number; // seconds the full chord sounds
+  // ---- question ----
+  quality: Quality;
+  inversion: number; // 0 = root position
+  notes: number[]; // sounding notes, lowest first, semitones above refHz
+  notesHz: number[];
+  // ---- selection (hidden from the user) ----
+  selection: Selection;
+  blockPos: number;
+  pairPos: number;
+  biasPattern?: string;
+  biasLevel?: 'easy' | 'mid' | 'hard';
+  patterns: string[];
+  // ---- response ----
+  answerKey: ChordAnswer; // the right button
+  answer: ChordAnswer;
+  correct: boolean;
+  // ---- timing (epoch ms, Date.now()) ----
+  tPresented: number;
+  tAudioStart: number; // first note of the first presentation
+  tAudioEnd: number;
+  tPlays: number[]; // chord onset of every playback, the first one included
+  tSubmit: number;
+  rtMs: number; // submit - end of the chord (negative if answered while it sounded)
+  sincePrevMs: number | null;
+  replays: number;
+  aided?: number; // times the rolled-chord hint was used before answering (then it is not a clean hit)
+  autoCompared?: boolean; // the app played "your answer, then the right one" after a miss
+  glitch?: boolean;
+  glitchInfo?: unknown;
+}
+
+export type AnyTrial = TrialRec | ChordTrialRec;
+export const isChordTrial = (t: AnyTrial): t is ChordTrialRec => t.exercise === 'chord';
+export const isDegreeTrial = (t: AnyTrial): t is TrialRec => t.exercise !== 'chord';
+
 /** Listening after the answer, written when the user leaves the question. */
 export interface FollowupRec {
   id?: number;
@@ -94,6 +156,7 @@ export interface FollowupRec {
   autoCompared?: boolean; // the app played "your answer, then the right one" after a miss
   postReplays: number;
   postContextReplays: number;
+  postSpreads?: number; // chord questions: times the chord was heard spread out after answering
   tLeave: number;
   // the user withdrew this trial ("방금 기록 지우기"): kept in the log and backups,
   // left out of every analysis
@@ -108,12 +171,12 @@ export interface ArchiveRec {
   toTrialId: number;
   count: number;
   createdAt: number;
-  data: Blob; // gzip(JSONL of TrialRec)
+  data: Blob; // gzip(JSONL of trials)
 }
 
 class StellarDB extends Dexie {
   sessions!: Table<SessionRec, number>;
-  trials!: Table<TrialRec, number>;
+  trials!: Table<AnyTrial, number>;
   archives!: Table<ArchiveRec, number>;
   followups!: Table<FollowupRec, number>;
   constructor() {
@@ -155,7 +218,7 @@ export async function endSession(id: number) {
 }
 
 /** Resolves to the new trial's id. */
-export const addTrial = (t: TrialRec) => db.trials.add(t);
+export const addTrial = (t: AnyTrial) => db.trials.add(t);
 
 /** Resolves to the new follow-up's id. */
 export const addFollowup = (f: FollowupRec) => db.followups.add(f);
@@ -189,7 +252,7 @@ async function gunzip(blob: Blob): Promise<string> {
 /** Pack all but the most recent `keep` trials into one gzip archive. Nothing is lost. */
 export function archiveOldTrials(keep = 5000): Promise<number> {
   return serial(async () => {
-    const old = await db.transaction('r', db.trials, async (): Promise<TrialRec[]> => {
+    const old = await db.transaction('r', db.trials, async (): Promise<AnyTrial[]> => {
       const count = await db.trials.count();
       return count <= keep ? [] : db.trials.orderBy('id').limit(count - keep).toArray();
     });
@@ -214,7 +277,7 @@ export function archiveOldTrials(keep = 5000): Promise<number> {
 
 interface Snapshot {
   sessions: SessionRec[];
-  trials: TrialRec[]; // archived and live, oldest first
+  trials: AnyTrial[]; // archived and live, oldest first, every exercise
   followups: FollowupRec[];
 }
 
@@ -233,9 +296,9 @@ async function snapshot(): Promise<Snapshot> {
     }),
   );
   // the same id twice only comes from an old double archive; count it once
-  const trials: TrialRec[] = [];
+  const trials: AnyTrial[] = [];
   const seen = new Set<number>();
-  const keep = (t: TrialRec) => {
+  const keep = (t: AnyTrial) => {
     if (seen.has(t.id!)) return;
     seen.add(t.id!);
     trials.push(t);
@@ -250,21 +313,29 @@ async function snapshot(): Promise<Snapshot> {
 
 /** Oldest first: by session start, then position in the session. Ids are not
  *  time order once a backup from another device has been merged in. */
-function chronological(trials: TrialRec[], sessions: SessionRec[]): TrialRec[] {
+function chronological(trials: AnyTrial[], sessions: SessionRec[]): AnyTrial[] {
   const start = new Map(sessions.map((s) => [s.id!, s.startedAt]));
-  const at = (t: TrialRec) => start.get(t.sessionId) ?? t.tPresented;
+  const at = (t: AnyTrial) => start.get(t.sessionId) ?? t.tPresented;
   return trials.sort(
     (a, b) => at(a) - at(b) || a.sessionId - b.sessionId || a.index - b.index || a.tPresented - b.tPresented || a.id! - b.id!,
   );
 }
 
-/** Every trial ever recorded, archived ones included, oldest first. */
-/** Every trial the user has not withdrawn, archived ones included, oldest first. */
-export async function allTrials(opts: { includeVoided?: boolean } = {}): Promise<TrialRec[]> {
+async function everyTrial(includeVoided?: boolean): Promise<AnyTrial[]> {
   const { trials, followups } = await snapshot();
-  if (opts.includeVoided) return trials;
+  if (includeVoided) return trials;
   const voided = new Set(followups.filter((f) => f.voided).map((f) => f.trialId));
   return trials.filter((t) => !voided.has(t.id!));
+}
+
+/** Every degree-exercise trial the user has not withdrawn, archived ones included, oldest first. */
+export async function allTrials(opts: { includeVoided?: boolean } = {}): Promise<TrialRec[]> {
+  return (await everyTrial(opts.includeVoided)).filter(isDegreeTrial);
+}
+
+/** The same for the chord exercise. */
+export async function allChordTrials(opts: { includeVoided?: boolean } = {}): Promise<ChordTrialRec[]> {
+  return (await everyTrial(opts.includeVoided)).filter(isChordTrial);
 }
 
 export async function allFollowups(): Promise<FollowupRec[]> {
@@ -292,11 +363,11 @@ export async function exportBackupText(): Promise<string> {
 // across backups. A session is identified by its start time and device, a
 // trial by its session and position in it, a follow-up by its trial and time.
 const sessionKey = (s: SessionRec) => `${s.startedAt}|${s.userAgent}|${s.exercise}`;
-const trialKey = (sKey: string, t: TrialRec) => `${sKey}#${t.index}#${t.tPresented}`;
+const trialKey = (sKey: string, t: AnyTrial) => `${sKey}#${t.index}#${t.tPresented}`;
 const followupKey = (tKey: string, f: FollowupRec) => `${tKey}@${f.tLeave}`;
 // Session-independent fingerprint. The id-based import of v0.1 attached some trials to
 // the wrong session, so their trial key differs from the original's; this still matches.
-const contentKey = (t: TrialRec) => `${t.exercise}|${t.tPresented}|${t.tSubmit}`;
+const contentKey = (t: AnyTrial) => `${t.exercise}|${t.tPresented}|${t.tSubmit}`;
 
 function withoutId<T extends { id?: number }>(rec: T): T {
   const copy = { ...rec };
@@ -320,7 +391,7 @@ export function importBackup(file: Blob): Promise<ImportResult> {
     const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
     const text = head[0] === 0x1f && head[1] === 0x8b ? await gunzip(file) : await file.text();
     const fileS: SessionRec[] = [];
-    const fileT: TrialRec[] = [];
+    const fileT: AnyTrial[] = [];
     const fileF: FollowupRec[] = [];
     let isBackup = false;
     for (const line of text.split('\n')) {
@@ -371,7 +442,7 @@ export function importBackup(file: Blob): Promise<ImportResult> {
     }
     let skipped = 0;
     const fileTrial = new Map<number, { key: string; sKey: string }>(); // file id -> keys
-    const newT: { key: string; sKey: string; rec: TrialRec }[] = [];
+    const newT: { key: string; sKey: string; rec: AnyTrial }[] = [];
     const queued = new Set<string>();
     const queuedContent = new Set<string>();
     for (const t of fileT) {

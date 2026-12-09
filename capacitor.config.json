@@ -1,0 +1,24 @@
+{
+  "appId": "io.github.pilgrimofdesna.stellarear",
+  "appName": "Stellar Ear",
+  "webDir": "dist",
+  "loggingBehavior": "debug",
+  "zoomEnabled": false,
+  "server": {
+    "androidScheme": "https",
+    "hostname": "localhost"
+  },
+  "android": {
+    "backgroundColor": "#05070f",
+    "allowMixedContent": false,
+    "resolveServiceWorkerRequests": true
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native",
+      "initialViewportFitValueHint": "cover",
+      "style": "DARK",
+      "hidden": false
+    }
+  }
+}

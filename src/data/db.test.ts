@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import type { Table } from 'dexie';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   addFollowup,
@@ -245,7 +246,8 @@ describe('followups', () => {
   it('round-trip through export and import, pointing at the imported trial', async () => {
     await fill('pc', T0, 1, 5);
     const src = (await db.trials.toArray())[3];
-    await db.trials.update(src.id!, { tPlays: [src.tAudioStart, src.tAudioStart + 9000], hinted: [0] });
+    const degreeTrials = db.trials as unknown as Table<TrialRec, number>; // the table also holds chord trials
+    await degreeTrials.update(src.id!, { tPlays: [src.tAudioStart, src.tAudioStart + 9000], hinted: [0] });
     await addFollowup({ trialId: src.id!, sessionId: src.sessionId, probes: 2, postReplays: 1, postContextReplays: 1, tLeave: src.tSubmit + 8000 });
     expect((await storageInfo()).followups).toBe(1);
     const backup = await exportBackup();
@@ -256,7 +258,7 @@ describe('followups', () => {
     expect(await importBackup(backup)).toEqual({ sessions: 1, trials: 5, followups: 1, skipped: 0 });
 
     const [f] = await allFollowups();
-    const t = await db.trials.get(f.trialId);
+    const t = await degreeTrials.get(f.trialId);
     expect(t).toBeDefined();
     expect(t!.contextLabel).toBe('pc');
     expect(t!.index).toBe(3);

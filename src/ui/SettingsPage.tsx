@@ -7,6 +7,7 @@ import type { ContextKind } from '../music/context';
 import { DEGREE_LABELS, LABEL_KINDS, midiToHz, type LabelKind } from '../music/theory';
 import { archiveOldTrials, exportBackup, exportBackupText, importBackup, storageInfo, requestPersistence } from '../data/db';
 import { inViewer, saveViaViewer, uploadLog } from '../data/cloud';
+import { isNative, shareBackup } from '../data/native';
 
 const CONTEXTS: { id: ContextKind; name: string }[] = [
   { id: 'cadence', name: '카덴스' },
@@ -68,7 +69,12 @@ export function SettingsPage() {
     run(
       'export',
       async () => {
-        const day = new Date().toISOString().slice(0, 10);
+        const day = new Date().toLocaleDateString('sv-SE'); // local date, YYYY-MM-DD
+        if (isNative()) {
+          // the Android WebView ignores download links: write the file and hand it to the share sheet
+          const r = await shareBackup(`stellar-ear-backup-${day}.txt`, await exportBackupText());
+          return r === 'shared' ? '백업 파일을 보냈어요' : '보내기를 취소했어요';
+        }
         if (inViewer()) {
           // the artifact viewer blocks plain download links; it saves the file itself after asking
           await saveViaViewer(`stellar-ear-backup-${day}.txt`, await exportBackupText());
@@ -135,6 +141,7 @@ export function SettingsPage() {
             </button>
           </div>
         ))}
+        <p class="muted small">코드 문제는 글래스 벨을 빼고 골라요. 이 음색은 음마다 장10도 위 배음이 강해서 코드 성질이 흐려져요.</p>
       </div>
 
       <div class="card">
@@ -293,6 +300,38 @@ export function SettingsPage() {
       </div>
 
       <div class="card">
+        <h2>코드 구성</h2>
+        <label class="field">
+          <span>sus4와 sus2 나눠 답하기</span>
+          <input type="checkbox" checked={s.chord.splitSus} onChange={() => patch((x) => (x.chord.splitSus = !x.chord.splitSus))} />
+        </label>
+        <p class="muted small">켜면 sus 버튼이 둘로 나뉘고, sus 코드는 늘 기본 위치로 나와요. Csus2와 Gsus4는 같은 세 음이라, 자리바꿈이 섞이면 귀로 가를 수 없어요.</p>
+        <div class="row">
+          <span class="muted small">근음 음역</span>
+          {(
+            [
+              [0, '가운데 (F3–E4)'],
+              [1, '높게 (F4–E5)'],
+            ] as const
+          ).map(([o, name]) => (
+            <button
+              class={`chip ${s.chord.octaves.includes(o) ? 'on' : ''}`}
+              onClick={() =>
+                patch((x) => {
+                  // a chord needs a register: the last one stays on
+                  const next = toggle(x.chord.octaves, o).sort((a, b) => a - b);
+                  if (next.length) x.chord.octaves = next;
+                })
+              }
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <p class="muted small">자리바꿈과 들려주기 방식은 홈 화면에서 바꿔요.</p>
+      </div>
+
+      <div class="card">
         <h2>화면과 진행</h2>
         <label class="field" for="label-big">
           <span>음 이름 (크게)</span>
@@ -320,7 +359,7 @@ export function SettingsPage() {
           <input type="checkbox" checked={!!s.fluteBreath} onChange={() => patch((x) => (x.fluteBreath = !x.fluteBreath))} />
         </label>
         <label class="field">
-          <span>틀리면 고른 음과 정답을 이어서 들려주기</span>
+          <span>틀리면 고른 답과 정답을 이어서 들려주기</span>
           <input type="checkbox" checked={s.autoCompare ?? true} onChange={() => patch((x) => (x.autoCompare = !(x.autoCompare ?? true)))} />
         </label>
         <label class="field">
@@ -357,6 +396,11 @@ export function SettingsPage() {
             영구 저장: {info.persisted ? '허용됨 (브라우저가 자동으로 지우지 않음)' : '미허용, 정기적으로 백업을 권장해요'}
             <br />
             저장 위치: {location.origin} (다른 주소나 포트로 열면 기록이 따로 쌓여요)
+          </p>
+        )}
+        {isNative() && (
+          <p class="small">
+            앱의 기록은 Claude 링크의 기록과 따로 쌓여요. 링크에서 백업을 내보내 여기서 가져오면 합쳐져요 (같은 기록은 한 번만 들어가요). 진단을 받으려면 여기서 백업을 보내고 그 파일을 Claude 대화에 올려 주세요.
           </p>
         )}
         <div class="row">

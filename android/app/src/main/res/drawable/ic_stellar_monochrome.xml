@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed (monochrome) icon: the same two stars, coloured by the launcher. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M52,30 Q55.5,50.5 76,54 Q55.5,57.5 52,78 Q48.5,57.5 28,54 Q48.5,50.5 52,30 Z M72,32 Q73,37 78,38 Q73,39 72,44 Q71,39 66,38 Q71,37 72,32 Z" />
+</vector>

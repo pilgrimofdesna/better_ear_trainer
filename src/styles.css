@@ -206,6 +206,23 @@ select {
 .controls.minor button { padding: 8px; font-size: 13px; color: var(--muted); }
 .slot.free { border-style: dotted; opacity: 0.7; }
 
+/* ---- chord trainer ---- */
+/* three lines reserved, so the orb does not move when the feedback arrives */
+.feedback.lines { min-height: 68px; display: flex; flex-direction: column; gap: 4px; }
+.feedback .answer { color: var(--ink); }
+.feedback .sub { font-size: 13px; }
+.controls button.wide { flex: 2; }
+/* stands where the skip row was, at the same height, so the pad below never shifts */
+.caption { min-height: 34px; display: grid; place-items: center; text-align: center; font-size: 13px; color: var(--muted); }
+/* equal columns whatever the labels measure */
+.pad.chords { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+.pad.chords .deg { font-size: 20px; }
+.pad.chords.six .deg { font-size: 17px; }
+.pad.chords .deg .sol { font-size: 10px; white-space: nowrap; }
+.pad.chords.six .deg .sol { font-size: 9px; }
+/* a chord that is switched off keeps its slot: the other buttons never move */
+div.deg.off { border: 1px dashed var(--line); border-radius: 12px; opacity: 0.45; }
+
 /* ---- stats: mastery map, intervals ---- */
 .alert { border: 1px solid rgba(255, 143, 163, 0.45); background: rgba(255, 143, 163, 0.08); border-radius: 12px; padding: 10px 12px; font-size: 14px; line-height: 1.5; }
 .mastery { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }

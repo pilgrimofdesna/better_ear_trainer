@@ -2,6 +2,8 @@ import { signal, effect } from '@preact/signals';
 import type { DegreePreset, LabelKind, Mode } from './music/theory';
 import type { TimbreId } from './audio/timbres';
 import type { ContextKind } from './music/context';
+import type { Quality } from './music/chords';
+import type { Exercise } from './data/db';
 
 export interface ExerciseSettings {
   preset: DegreePreset;
@@ -25,6 +27,14 @@ export interface Settings {
     answer: 'all' | 'last' | 'mix'; // which notes are asked for
     octave: boolean; // answer the octave too; every move goes up or down with equal chance
   };
+  chord: {
+    qualities: Quality[]; // chords in play (sus4 and sus2 go together on the Home chip)
+    splitSus: boolean; // answer sus4 and sus2 separately (they then stay in root position)
+    inversions: boolean; // first and second inversions too
+    play: 'block' | 'arp' | 'mix'; // struck together, rolled from the bottom, or either
+    octaves: number[]; // registers of the root
+  };
+  homeOpen?: Exercise | null; // which Home card shows its options
   contextEvery: number; // play context before every Nth question (1 = always)
   contextKinds: ContextKind[];
   timbres: TimbreId[];
@@ -42,6 +52,8 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   single: { preset: 'diatonic', custom: [], modes: ['major'], octaves: [-1, 0, 1], drone: false, droneMix: false },
   dictation: { preset: 'diatonic', custom: [], modes: ['major'], length: 4, maxLeap: 7, firstHint: false, drone: false, droneMix: false, droneLevel: 0.5, droneFade: false, chromaticShare: 0.3, leapBias: 0.5, gap: 'none', answer: 'all', octave: false },
+  chord: { qualities: ['maj', 'min', 'dim', 'aug', 'sus4', 'sus2'], splitSus: false, inversions: false, play: 'block', octaves: [0, 1] },
+  homeOpen: null,
   contextEvery: 1,
   contextKinds: ['cadence', 'drone', 'scale', 'arpeggio'],
   timbres: ['glass', 'epiano', 'musicbox', 'harp', 'flute'],
@@ -68,6 +80,7 @@ function load(): Settings {
         ...s,
         single: { ...DEFAULTS.single, ...s.single },
         dictation: { ...DEFAULTS.dictation, ...s.dictation },
+        chord: { ...DEFAULTS.chord, ...s.chord },
       };
     }
   } catch {
@@ -90,4 +103,23 @@ export function patch(fn: (s: Settings) => void) {
   const next = structuredClone(settings.value);
   fn(next);
   settings.value = next;
+}
+
+// Which exercise was practised last, so the stats page opens on it.
+const LAST_KEY = 'stellar-ear.lastExercise';
+export function lastExercise(): Exercise {
+  try {
+    const v = localStorage.getItem(LAST_KEY);
+    if (v === 'single' || v === 'dictation' || v === 'chord') return v;
+  } catch {
+    /* ignore */
+  }
+  return 'single';
+}
+export function rememberExercise(e: Exercise) {
+  try {
+    localStorage.setItem(LAST_KEY, e);
+  } catch {
+    /* ignore */
+  }
 }

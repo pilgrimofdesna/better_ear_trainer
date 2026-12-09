@@ -10,7 +10,7 @@ import { makeContext, type ContextKind, type ContextPhrase } from '../music/cont
 import { generateMelody, type Melody } from '../music/melody';
 import { type Difficulty, type RetryQueue, type Slot, type WeaknessModel, dictationPatterns, modeTag, singlePatterns, tagMode } from '../adaptive/model';
 import type { TimbreId } from '../audio/timbres';
-import type { Exercise } from '../data/db';
+import type { DegreeExercise } from '../data/db';
 import type { Settings } from '../settings';
 
 export interface Reference {
@@ -21,7 +21,7 @@ export interface Reference {
 }
 
 export interface Question extends Reference {
-  exercise: Exercise;
+  exercise: DegreeExercise;
   slot: Slot;
   context: ContextPhrase | null;
   contextTimbre: TimbreId;
@@ -73,7 +73,7 @@ export const PAUSE_SECONDS = 2.5;
 const CONTEXT_PRIOR: Record<ContextKind, number> = { cadence: 0, drone: 0, scale: 0.05, arpeggio: 0.05 };
 
 export interface BuildArgs {
-  exercise: Exercise;
+  exercise: DegreeExercise;
   s: Settings;
   slot: Slot;
   model: WeaknessModel;

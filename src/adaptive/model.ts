@@ -247,15 +247,13 @@ export class WeaknessModel {
     return 2 * s[Math.floor(s.length / 2)];
   }
 
-  add(t: TrialRec) {
-    const slow = this.slowThreshold();
+  /**
+   * Count one answered question and fold in its pattern outcomes. The degree exercises come
+   * in through add(); another exercise (chords) scores its own trials and calls this.
+   */
+  addOutcomes(outs: Outcome[]) {
     this.n++;
-    const lat = latency(t);
-    if (trialOk(t) && !replayed(t) && Number.isFinite(lat)) {
-      this.rts.push(lat);
-      if (this.rts.length > 300) this.rts.shift();
-    }
-    for (const o of outcomes(t, slow)) {
+    for (const o of outs) {
       const s = this.decayed(o.key);
       // With recency < 1 each new answer on a pattern fades its older ones (0.85: about the
       // last 7 count), so it stops looking weak after a handful of right answers, not dozens.
@@ -263,6 +261,16 @@ export class WeaknessModel {
       s.ok = s.ok * this.recency + 1 - o.err;
       this.stats.set(o.key, s);
     }
+  }
+
+  add(t: TrialRec) {
+    const slow = this.slowThreshold();
+    const lat = latency(t);
+    if (trialOk(t) && !replayed(t) && Number.isFinite(lat)) {
+      this.rts.push(lat);
+      if (this.rts.length > 300) this.rts.shift();
+    }
+    this.addOutcomes(outcomes(t, slow));
     // what each degree gets mistaken for
     const m = modeTag(t.mode);
     t.target.forEach((s, i) => {

@@ -1,17 +1,13 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { go } from './App';
-import { allTrials, db, type Exercise, type TrialRec } from '../data/db';
-import { analyze, mastery, pct, wilson, type MasteryRow, type Rate, type SessionPoint, type Stage } from '../adaptive/stats';
+import { ChordStats } from './ChordStats';
+import { Bars, STAGE_NAMES, StageLegend, TREND_COLORS, Trend, fmt, sec, timbreName } from './statsParts';
+import { allTrials, db, type DegreeExercise, type Exercise, type TrialRec } from '../data/db';
+import { analyze, mastery, pct, type MasteryRow } from '../adaptive/stats';
 import { tagMode, withHints } from '../adaptive/model';
 import { DEGREE_LABELS, SOLFEGE, labelFor, type Mode } from '../music/theory';
-import { TIMBRES } from '../audio/timbres';
-import { settings } from '../settings';
+import { lastExercise, settings } from '../settings';
 
-const C = { random: '#8fc7ff', weakR: '#f6d77a', weakB: '#c39bff' };
-
-const fmt = (x: number) => (Number.isFinite(x) ? `${Math.round(x * 100)}%` : '–');
-const sec = (ms: number) => (Number.isFinite(ms) ? `${(ms / 1000).toFixed(1)}초` : '–');
-const timbreName = (id: string) => TIMBRES.find((t) => t.id === id)?.name ?? id;
 const CONTEXT_NAMES: Record<string, string> = {
   cadence: '카덴스',
   drone: '드론',
@@ -70,80 +66,6 @@ export function patternName(key: string): string {
   return key;
 }
 
-function Trend({ points }: { points: SessionPoint[] }) {
-  const pts = points.slice(-30);
-  const W = 360, H = 170, L = 30, R = 8, T = 10, B = 22;
-  const x = (i: number) => L + (pts.length <= 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (pts.length - 1));
-  const y = (v: number) => T + (1 - v) * (H - T - B);
-  const line = (get: (p: SessionPoint) => Rate, color: string) => {
-    const segs: string[] = [];
-    pts.forEach((p, i) => {
-      const r = get(p);
-      if (!r.n) return;
-      segs.push(`${segs.length ? 'L' : 'M'}${x(i).toFixed(1)},${y(pct(r)).toFixed(1)}`);
-    });
-    return (
-      <g>
-        <path d={segs.join(' ')} fill="none" stroke={color} stroke-width="2" stroke-linejoin="round" />
-        {pts.map((p, i) => {
-          const r = get(p);
-          return r.n ? <circle cx={x(i)} cy={y(pct(r))} r={Math.min(5, 1.5 + Math.sqrt(r.n) / 2)} fill={color}><title>{`${r.ok}/${r.n}`}</title></circle> : null;
-        })}
-      </g>
-    );
-  };
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="세션별 정확도 추이">
-      {[0, 0.25, 0.5, 0.75, 1].map((v) => (
-        <g>
-          <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="rgba(160,180,255,0.12)" />
-          <text x={L - 4} y={y(v) + 3} text-anchor="end">{`${v * 100}`}</text>
-        </g>
-      ))}
-      <text x={L} y={H - 6}>처음</text>
-      <text x={W - R} y={H - 6} text-anchor="end">최근</text>
-      {line((p) => p.random, C.random)}
-      {line((p) => p.weakRandom, C.weakR)}
-      {line((p) => p.weakBiased, C.weakB)}
-    </svg>
-  );
-}
-
-/** A rate with its 95% range: the lighter band is where the true value may be. */
-function Bars({ rows }: { rows: { k: string; r: Rate }[] }) {
-  return (
-    <div style={{ display: 'grid', gap: '6px' }}>
-      {rows.map(({ k, r }) => {
-        const [lo, hi] = wilson(r.ok, r.n);
-        return (
-          <div class={r.n < 8 ? 'dim' : ''}>
-            <div class="spread small">
-              <span>{k}</span>
-              <span class="muted">
-                {fmt(pct(r))}
-                {r.n > 0 && r.n < 200 ? ` (${Math.round(lo * 100)}–${Math.round(hi * 100)})` : ''} · {r.n}
-              </span>
-            </div>
-            <div class="bar">
-              <span style={{ width: `${(pct(r) || 0) * 100}%` }} />
-              {r.n > 0 && <i style={{ left: `${lo * 100}%`, width: `${(hi - lo) * 100}%` }} />}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-const STAGE_NAMES: Record<Stage, string> = {
-  solid: '바로 들림',
-  slow: '따져서 맞힘',
-  confused: '특정 음과 혼동',
-  learning: '익히는 중',
-  weak: '불안정',
-  sparse: '표본 부족',
-};
-
 function MasteryMap({ rows }: { rows: MasteryRow[] }) {
   return (
     <>
@@ -173,36 +95,38 @@ function MasteryMap({ rows }: { rows: MasteryRow[] }) {
           </>
         );
       })}
-      <div class="legend">
-        {(['solid', 'slow', 'learning', 'confused', 'weak'] as const).map((s) => (
-          <span>
-            <span class={`mtile ${s}`} style={{ display: 'inline-block', width: '12px', height: '12px', padding: 0, verticalAlign: '-2px', marginRight: '5px' }} />
-            {STAGE_NAMES[s]}
-          </span>
-        ))}
+      <StageLegend names={STAGE_NAMES}>
         <span>점선 테두리 = 모를 때 누르는 답</span>
-      </div>
+      </StageLegend>
     </>
   );
 }
 
+const EXERCISES: readonly [Exercise, string][] = [
+  ['single', '개별 음'],
+  ['dictation', '딕테이션'],
+  ['chord', '코드'],
+];
+const MODE_FILTERS: readonly [Mode | null, string][] = [
+  [null, '전체'],
+  ['major', '장조'],
+  ['minor', '단조'],
+];
+
 export function Stats() {
   const [trials, setTrials] = useState<TrialRec[] | null>(null);
-  const [ex, setEx] = useState<Exercise>('single');
+  const [ex, setEx] = useState<Exercise>(lastExercise);
   const [mode, setMode] = useState<Mode | null>(null);
   const [clean, setClean] = useState(false);
-  const [byChunk, setByChunk] = useState(false);
+  const degree = ex !== 'chord';
   useEffect(() => {
+    // the degree log is read when a degree tab is first shown and then kept; the chord tab reads its own
+    if (!degree || trials) return;
     // sessions only fill in the hint flag of old dictation records, so stats still load without them
     Promise.all([allTrials(), db.sessions.toArray().catch(() => [])])
       .then(([ts, ss]) => setTrials(withHints(ts, ss)))
       .catch(() => setTrials([]));
-  }, []);
-  const ofEx = useMemo(() => (trials ? trials.filter((t) => t.exercise === ex) : null), [trials, ex]);
-  const a = useMemo(() => (ofEx ? analyze(ofEx.filter((t) => !mode || t.mode === mode), { cleanOnly: clean }) : null), [ofEx, mode, clean]);
-  const map = useMemo(() => (ofEx ? mastery(ofEx) : []), [ofEx]);
-  const guesses = map.filter((r) => r.guessed && (!mode || r.mode === mode));
-  const d = (p: number) => degName(p, mode);
+  }, [degree]);
 
   return (
     <div class="page">
@@ -213,31 +137,41 @@ export function Stats() {
         <span>기록과 분석</span>
       </div>
       <div class="row">
-        <button class={`chip ${ex === 'single' ? 'on' : ''}`} onClick={() => setEx('single')}>
-          개별 음
-        </button>
-        <button class={`chip ${ex === 'dictation' ? 'on' : ''}`} onClick={() => setEx('dictation')}>
-          딕테이션
-        </button>
+        {EXERCISES.map(([e, name]) => (
+          <button class={`chip ${ex === e ? 'on' : ''}`} onClick={() => setEx(e)}>
+            {name}
+          </button>
+        ))}
+      </div>
+      <div class="row">
+        {/* a chord has no key, so the chord tab has no mode to filter by */}
+        {degree &&
+          MODE_FILTERS.map(([m, name]) => (
+            <button class={`chip ${mode === m ? 'on' : ''}`} onClick={() => setMode(m)}>
+              {name}
+            </button>
+          ))}
         <span class="grow" />
         <button class={`chip ${clean ? 'on' : ''}`} onClick={() => setClean(!clean)} title="직전 문제와 같은 출제 방식인 문제만 (방식이 바뀐 직후와 세션 첫 문제 제외)">
           깨끗한 측정만
         </button>
       </div>
-      <div class="row">
-        {(
-          [
-            [null, '장·단조 전체'],
-            ['major', '장조'],
-            ['minor', '단조'],
-          ] as const
-        ).map(([m, name]) => (
-          <button class={`chip ${mode === m ? 'on' : ''}`} onClick={() => setMode(m)}>
-            {name}
-          </button>
-        ))}
-      </div>
 
+      {ex === 'chord' ? <ChordStats clean={clean} /> : <DegreeStats trials={trials} ex={ex} mode={mode} clean={clean} />}
+    </div>
+  );
+}
+
+function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; ex: DegreeExercise; mode: Mode | null; clean: boolean }) {
+  const [byChunk, setByChunk] = useState(false);
+  const ofEx = useMemo(() => (trials ? trials.filter((t) => t.exercise === ex) : null), [trials, ex]);
+  const a = useMemo(() => (ofEx ? analyze(ofEx.filter((t) => !mode || t.mode === mode), { cleanOnly: clean }) : null), [ofEx, mode, clean]);
+  const map = useMemo(() => (ofEx ? mastery(ofEx) : []), [ofEx]);
+  const guesses = map.filter((r) => r.guessed && (!mode || r.mode === mode));
+  const d = (p: number) => degName(p, mode);
+
+  return (
+    <>
       {!a ? (
         <p class="muted">불러오는 중…</p>
       ) : a.count === 0 ? (
@@ -341,9 +275,9 @@ export function Stats() {
               금색이 올라오면 약점 훈련이 실제 실력으로 옮겨가고 있다는 뜻이에요.
             </p>
             <div class="legend">
-              <span><i style={{ background: C.random }} />랜덤 전체</span>
-              <span><i style={{ background: C.weakR }} />약점 · 랜덤에서</span>
-              <span><i style={{ background: C.weakB }} />약점 · 편향 출제</span>
+              <span><i style={{ background: TREND_COLORS.random }} />랜덤 전체</span>
+              <span><i style={{ background: TREND_COLORS.weakR }} />약점 · 랜덤에서</span>
+              <span><i style={{ background: TREND_COLORS.weakB }} />약점 · 편향 출제</span>
             </div>
             <div class="row">
               <button class={`chip ${!byChunk ? 'on' : ''}`} onClick={() => setByChunk(false)}>
@@ -509,6 +443,6 @@ export function Stats() {
           </div>
         </>
       )}
-    </div>
+    </>
   );
 }
