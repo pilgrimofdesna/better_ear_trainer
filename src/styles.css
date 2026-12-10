@@ -294,3 +294,12 @@ select {
 .chord-track { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; align-items: flex-end; }
 .chord-col { display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .chord-tag { font-size: 12px; font-weight: 600; color: var(--sky); min-height: 16px; }
+
+details.labs summary {
+  cursor: pointer;
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--muted);
+  list-style: revert;
+}
+details.labs[open] summary { color: var(--ink); margin-bottom: 4px; }

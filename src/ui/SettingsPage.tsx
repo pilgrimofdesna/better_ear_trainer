@@ -145,7 +145,7 @@ export function SettingsPage() {
       </div>
 
       <div class="card">
-        <h2>맥락 · 기준음 · 적응 샘플러</h2>
+        <h2>맥락 · 기준음</h2>
         <div class="row">
           {CONTEXTS.map((c) => (
             <button
@@ -176,34 +176,9 @@ export function SettingsPage() {
             </button>
           ))}
         </div>
-        <div class="row">
-          <span class="muted small">장·단조 전환</span>
-          {(
-            [
-              [1, '매번 섞기'],
-              [6, '6문제 블록 고정'],
-            ] as const
-          ).map(([n, name]) => (
-            <button class={`chip ${(s.modeBlockSize ?? 1) === n ? 'on' : ''}`} onClick={() => patch((x) => (x.modeBlockSize = n))}>
-              {name}
-            </button>
-          ))}
-        </div>
         <label class="field">
           <span>기준음 연속 디튠 (±50센트)</span>
           <input type="checkbox" checked={s.detune} onChange={() => patch((x) => (x.detune = !x.detune))} />
-        </label>
-        <label class="field">
-          <span>EMA 12×12 볼츠만 혼동 행렬 샘플러 사용</span>
-          <input type="checkbox" checked={!!s.useEmaSampler} onChange={() => patch((x) => (x.useEmaSampler = !x.useEmaSampler))} />
-        </label>
-        <label class="field">
-          <span>단음 대조 쌍에서 옥타브(±1)·음색 직교 변경</span>
-          <input
-            type="checkbox"
-            checked={!!s.single.pairOrthogonal}
-            onChange={() => patch((x) => (x.single.pairOrthogonal = !x.single.pairOrthogonal))}
-          />
         </label>
         <div class="row">
           <span class="muted small">개별 음 음역</span>
@@ -249,7 +224,7 @@ export function SettingsPage() {
       </div>
 
       <div class="card">
-        <h2>딕테이션 · 문법 · 정신물리학 제어</h2>
+        <h2>딕테이션 · 문법 · 조성 선명도</h2>
         <div class="row">
           <span class="muted small">선율 생성</span>
           {(
@@ -273,6 +248,9 @@ export function SettingsPage() {
                       x.dictation.grammar.stage = st;
                       x.dictation.grammar.maxChromaticNotes = st === 1 ? 1 : 2;
                       x.dictation.grammar.maxKeyRank = st === 1 ? 1 : st === 2 ? 2 : 4;
+                      if (st === 1) x.dictation.length = Math.max(4, Math.min(5, x.dictation.length < 4 ? 5 : x.dictation.length));
+                      if (st === 2) x.dictation.length = Math.max(4, Math.min(5, x.dictation.length));
+                      if (st === 3) x.dictation.length = Math.max(3, Math.min(4, x.dictation.length));
                     }
                   })
                 }
@@ -337,53 +315,6 @@ export function SettingsPage() {
           />
         </label>
 
-        <label class="field">
-          <span>3-Up 1-Down 음 간격 속도 적응 계단법 (현재 {g.adaptiveIoiMs}ms)</span>
-          <input
-            type="checkbox"
-            checked={!!g.adaptiveIoi}
-            onChange={() => patch((x) => (x.dictation.grammar.adaptiveIoi = !x.dictation.grammar.adaptiveIoi))}
-          />
-        </label>
-        {g.adaptiveIoi && (
-          <div class="row">
-            <span class="muted small">기준 간격 선택</span>
-            {[800, 680, 580, 490, 420, 360].map((ms) => (
-              <button
-                class={`chip ${g.adaptiveIoiMs === ms ? 'on' : ''}`}
-                onClick={() => patch((x) => (x.dictation.grammar.adaptiveIoiMs = ms))}
-              >
-                {ms}ms
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div class="row">
-          <span class="muted small">소리 종료 후 입력 잠금</span>
-          {(
-            [
-              [0, '끔 (즉시 입력)'],
-              [400, '0.4초'],
-              [700, '0.7초 (에코익 잠금)'],
-            ] as const
-          ).map(([ms, label]) => (
-            <button
-              class={`chip ${(g.echoicLockMs ?? 0) === ms ? 'on' : ''}`}
-              onClick={() =>
-                patch((x) => {
-                  x.dictation.grammar.echoicLockMs = ms;
-                  x.poly2.echoicLockMs = ms;
-                  x.pad.echoicLockMs = ms;
-                  x.guidetone.echoicLockMs = ms;
-                })
-              }
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
         <div class="row">
           <span class="muted small">답할 음</span>
           {(
@@ -446,14 +377,6 @@ export function SettingsPage() {
           </label>
         )}
         <label class="field">
-          <span>딕테이션 대조 쌍에서도 음색 직교 변경</span>
-          <input
-            type="checkbox"
-            checked={!!s.dictation.pairOrthogonal}
-            onChange={() => patch((x) => (x.dictation.pairOrthogonal = !x.dictation.pairOrthogonal))}
-          />
-        </label>
-        <label class="field">
           <span>드론 음량</span>
           <input
             type="range"
@@ -505,19 +428,6 @@ export function SettingsPage() {
           </select>
         </label>
         <label class="field">
-          <span>블루투스 무음 깨움 유지 (0.0001 Gain keep-alive)</span>
-          <input
-            type="checkbox"
-            checked={!!s.keepAlive}
-            onChange={() =>
-              patch((x) => {
-                x.keepAlive = !x.keepAlive;
-                setKeepAlive(x.keepAlive);
-              })
-            }
-          />
-        </label>
-        <label class="field">
           <span>플루트 숨소리</span>
           <input type="checkbox" checked={!!s.fluteBreath} onChange={() => patch((x) => (x.fluteBreath = !x.fluteBreath))} />
         </label>
@@ -544,10 +454,108 @@ export function SettingsPage() {
             }}
           />
         </label>
-        <button class="ghost" onClick={() => (settings.value = structuredClone(DEFAULTS))}>
+        <button
+          class="ghost"
+          onClick={() => {
+            settings.value = structuredClone(DEFAULTS);
+            setKeepAlive(DEFAULTS.keepAlive);
+            setVolume(DEFAULTS.volume);
+          }}
+        >
           설정 기본값으로
         </button>
       </div>
+
+      <details class="card labs">
+        <summary>실험실 (Labs · 정신물리학 · 보조 제어)</summary>
+        <p class="muted small">
+          기존 1,526시행 로그에서 기본 효과가 검증되지 않았거나 개인별 실험용인 옵션들입니다. 켜고 끈 상태는 문제마다 그대로 기록됩니다.
+        </p>
+        <div class="row">
+          <span class="muted small">장·단조 전환</span>
+          {(
+            [
+              [1, '매번 섞기'],
+              [6, '6문제 블록 고정'],
+            ] as const
+          ).map(([n, name]) => (
+            <button class={`chip ${(s.modeBlockSize ?? 1) === n ? 'on' : ''}`} onClick={() => patch((x) => (x.modeBlockSize = n))}>
+              {name}
+            </button>
+          ))}
+        </div>
+        <label class="field">
+          <span>3-Up 1-Down 딕테이션 음 간격 계단법 (현재 {g.adaptiveIoiMs}ms)</span>
+          <input
+            type="checkbox"
+            checked={!!g.adaptiveIoi}
+            onChange={() => patch((x) => (x.dictation.grammar.adaptiveIoi = !x.dictation.grammar.adaptiveIoi))}
+          />
+        </label>
+        {g.adaptiveIoi && (
+          <div class="row">
+            <span class="muted small">기준 간격</span>
+            {[800, 680, 580, 490, 420, 360].map((ms) => (
+              <button
+                class={`chip ${g.adaptiveIoiMs === ms ? 'on' : ''}`}
+                onClick={() => patch((x) => (x.dictation.grammar.adaptiveIoiMs = ms))}
+              >
+                {ms}ms
+              </button>
+            ))}
+          </div>
+        )}
+        <div class="row">
+          <span class="muted small">딕테이션 입력 잠금</span>
+          {(
+            [
+              [0, '끔 (즉시 입력)'],
+              [400, '0.4초'],
+              [700, '0.7초 (에코익 잠금)'],
+            ] as const
+          ).map(([ms, label]) => (
+            <button
+              class={`chip ${(g.echoicLockMs ?? 0) === ms ? 'on' : ''}`}
+              onClick={() => patch((x) => (x.dictation.grammar.echoicLockMs = ms))}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <label class="field">
+          <span>EMA 12×12 볼츠만 혼동 행렬 샘플러 사용</span>
+          <input type="checkbox" checked={!!s.useEmaSampler} onChange={() => patch((x) => (x.useEmaSampler = !x.useEmaSampler))} />
+        </label>
+        <label class="field">
+          <span>단음 대조 쌍에서 옥타브(±1)·음색 직교 변경</span>
+          <input
+            type="checkbox"
+            checked={!!s.single.pairOrthogonal}
+            onChange={() => patch((x) => (x.single.pairOrthogonal = !x.single.pairOrthogonal))}
+          />
+        </label>
+        <label class="field">
+          <span>딕테이션 대조 쌍에서도 음색 직교 변경</span>
+          <input
+            type="checkbox"
+            checked={!!s.dictation.pairOrthogonal}
+            onChange={() => patch((x) => (x.dictation.pairOrthogonal = !x.dictation.pairOrthogonal))}
+          />
+        </label>
+        <label class="field">
+          <span>블루투스 무음 깨움 유지 (0.0001 Gain keep-alive)</span>
+          <input
+            type="checkbox"
+            checked={!!s.keepAlive}
+            onChange={() =>
+              patch((x) => {
+                x.keepAlive = !x.keepAlive;
+                setKeepAlive(x.keepAlive);
+              })
+            }
+          />
+        </label>
+      </details>
 
       <div class="card">
         <h2>기록 데이터</h2>

@@ -53,9 +53,9 @@ function ExerciseOptions({ which }: { which: 'single' | 'dictation' }) {
         s.dictation.grammar.stage = stage;
         s.dictation.grammar.maxChromaticNotes = stage === 1 ? 1 : 2;
         s.dictation.grammar.maxKeyRank = stage === 1 ? 1 : stage === 2 ? 2 : 4;
-        if (stage === 1 && s.dictation.length < 4) s.dictation.length = 5;
-        if (stage === 2 && s.dictation.length < 4) s.dictation.length = 4;
-        if (stage === 3 && (s.dictation.length < 3 || s.dictation.length > 4)) s.dictation.length = 4;
+        if (stage === 1) s.dictation.length = Math.max(4, Math.min(5, s.dictation.length < 4 ? 5 : s.dictation.length));
+        if (stage === 2) s.dictation.length = Math.max(4, Math.min(5, s.dictation.length));
+        if (stage === 3) s.dictation.length = Math.max(3, Math.min(4, s.dictation.length));
       }
     });
 
@@ -155,11 +155,18 @@ function ExerciseOptions({ which }: { which: 'single' | 'dictation' }) {
           </div>
           <div class="row">
             <span class="muted small">음 개수</span>
-            {[2, 3, 4, 5, 6, 8].map((n) => (
-              <button class={`chip ${d.length === n ? 'on' : ''}`} onClick={() => patch((s) => (s.dictation.length = n))}>
-                {n}
-              </button>
-            ))}
+            {[2, 3, 4, 5, 6, 8].map((n) => {
+              const allowed = !g.enabled || (g.stage === 3 ? n === 3 || n === 4 : n === 4 || n === 5);
+              return (
+                <button
+                  class={`chip ${d.length === n ? 'on' : ''}`}
+                  disabled={!allowed}
+                  onClick={() => allowed && patch((s) => (s.dictation.length = n))}
+                >
+                  {n}
+                </button>
+              );
+            })}
           </div>
         </>
       )}
@@ -204,6 +211,8 @@ export function Home() {
           시작
         </button>
       </div>
+
+      <h3 style={{ padding: '4px 2px 0' }}>다성부 내청 · 화성 패드 분해</h3>
 
       <div class="card">
         <div class="spread">
@@ -271,7 +280,7 @@ export function Home() {
             class={`chip ${s.pad.includeSecondary ? 'on' : ''}`}
             onClick={() => patch((x) => (x.pad.includeSecondary = true))}
           >
-            + 부속·차용 (V7/vi, iv6, ♭VII7)
+            + 부속·차용 (V7/vi, ivm6, ♭VII7)
           </button>
         </div>
         <button class="primary" onClick={() => start('pad')}>

@@ -93,10 +93,10 @@ export function setKeepAlive(active: boolean) {
   if (keepAliveNode || typeof c.createOscillator !== 'function') return;
   const osc = c.createOscillator();
   osc.type = 'sine';
-  osc.frequency.value = 18; // sub-audible, zero harmonic aliasing
+  osc.frequency.value = 20; // routed through `dry` -> 40Hz highpass so sub-bass never reaches earbuds raw
   const gain = c.createGain();
   gain.gain.value = KEEP_ALIVE_GAIN;
-  osc.connect(gain).connect(c.destination);
+  osc.connect(gain).connect(dry);
   osc.start();
   keepAliveNode = { osc, gain };
 }

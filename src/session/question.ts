@@ -175,12 +175,12 @@ export function buildQuestion(a: BuildArgs): Question {
 
   // ---- Module 3: poly2 ----
   if (a.exercise === 'poly2') {
-    const blockEvery = s.dictation.grammar.contextDecayBlock ? Math.max(1, s.dictation.grammar.contextBlockSize) : Math.max(1, s.contextEvery);
+    const blockEvery = Math.max(1, s.contextEvery);
     const contextBlockPos = a.prevRef ? a.index % blockEvery : 0;
     const newKey = !a.prevRef || contextBlockPos === 0;
     const modes = allowedModesAt(s.poly2.modes, a.index, Math.max(s.modeBlockSize, blockEvery > 1 ? blockEvery : 1), a.prevRef);
     const ref = newKey && !pairSecond ? newReference(modes, s.detune) : a.prevRef!;
-    const context = newKey ? makeContext(ref.mode, s.dictation.grammar.contextDecayBlock ? ['cadence'] : s.contextKinds) : null;
+    const context = newKey ? makeContext(ref.mode, s.contextKinds) : null;
 
     let focusPc: number | null = null;
     let biasPattern: string | undefined;
@@ -239,7 +239,7 @@ export function buildQuestion(a: BuildArgs): Question {
 
   // ---- Module 4: pad ----
   if (a.exercise === 'pad') {
-    const blockEvery = s.dictation.grammar.contextDecayBlock ? Math.max(1, s.dictation.grammar.contextBlockSize) : Math.max(1, s.contextEvery);
+    const blockEvery = Math.max(1, s.contextEvery);
     const contextBlockPos = a.prevRef ? a.index % blockEvery : 0;
     const newKey = !a.prevRef || contextBlockPos === 0;
     const modes = allowedModesAt(s.pad.modes, a.index, Math.max(s.modeBlockSize, blockEvery > 1 ? blockEvery : 1), a.prevRef);
@@ -308,7 +308,7 @@ export function buildQuestion(a: BuildArgs): Question {
 
   // ---- Module 5: guidetone ----
   if (a.exercise === 'guidetone') {
-    const blockEvery = s.dictation.grammar.contextDecayBlock ? Math.max(1, s.dictation.grammar.contextBlockSize) : Math.max(1, s.contextEvery);
+    const blockEvery = Math.max(1, s.contextEvery);
     const contextBlockPos = a.prevRef ? a.index % blockEvery : 0;
     const newKey = !a.prevRef || contextBlockPos === 0;
     const modes = allowedModesAt(s.guidetone.modes, a.index, Math.max(s.modeBlockSize, blockEvery > 1 ? blockEvery : 1), a.prevRef);
@@ -586,13 +586,17 @@ export function buildQuestion(a: BuildArgs): Question {
       : generateMelody(opts, 120);
 
   if (biased) {
+    const useParity = (useGrammar || !!s.useEmaSampler) && hasChromaticInPool && length >= 3;
     const dueRetry = a.retries?.due(a.index, (md, p) => md === mode && pool.includes(p)) ?? null;
-    const weakDegKey = model.pick(pool.map((p) => `deg:${m}:${p}`));
-    const targetFocusPc = dueRetry ? dueRetry.pc : +weakDegKey.split(':')[2];
+    const targetFocusPc =
+      useGrammar || useParity
+        ? dueRetry
+          ? dueRetry.pc
+          : +model.pick(pool.map((p) => `deg:${m}:${p}`)).split(':')[2]
+        : null;
 
     // Module 2 Dual-Stream Parity minimal contrast pairs when grammar or EMA sampler is active
-    const useParity = (useGrammar || !!s.useEmaSampler) && hasChromaticInPool && length >= 3;
-    if (useParity) {
+    if (useParity && targetFocusPc !== null) {
       const confusedPair =
         model.ema.totalOffDiagonalMass(mode, pool) > 0.05
           ? model.ema.samplePair(mode, pool)
