@@ -74,14 +74,21 @@ const STAGE1_CELLS: Record<Mode, OperatorCell[]> = {
   ],
 };
 
-// Stage 2: Line clichés (anchor at pos 0 + contiguous chromatic voice-leading)
+// Stage 2: Line clichés & dual operators (every template ends on a resolved diatonic scale tone
+// and obeys default maxLeap <= 7)
 const STAGE2_TEMPLATES: Record<Mode, number[][]> = {
   major: [
+    // 4-note line clichés & dual-operator cells
     [0, -1, -2, -3], // 1 -> 7 -> b7 -> 6 (0 -> 11 -> 10 -> 9)
-    [7, 8, 9, 10], // 5 -> #5 -> 6 -> b7
     [7, 8, 9, 7], // 5 -> #5 -> 6 -> 5
-    [0, 8, 7, 6, 5], // 1 -> b6 -> 5 -> b5 -> 4
     [7, 6, 5, 4], // 5 -> b5 -> 4 -> 3
+    [4, 3, 2, 0], // 3 -> b3 -> 2 -> 1
+    [6, 7, 1, 0], // #4 -> 5 -> b2 -> 1 (compact dual operator within maxLeap 7)
+    [1, 2, 6, 7], // #1 -> 2 -> #4 -> 5
+    [6, 7, 10, 9], // #4 -> 5 -> b7 -> 6
+    // 5-note line clichés & dual-operator lines
+    [7, 8, 9, 10, 9], // 5 -> #5 -> 6 -> b7 -> 6
+    [12, 8, 7, 6, 5], // 8 -> b6 -> 5 -> b5 -> 4 (maxLeap = 4, replaces unplayable 0->8)
     [4, 3, 2, 1, 0], // 3 -> b3 -> 2 -> b2 -> 1
     [0, 6, 7, 1, 0], // dual operator: 1 -> #4 -> 5 -> b2 -> 1
     [4, 6, 7, 10, 9], // dual operator: 3 -> #4 -> 5 -> b7 -> 6
@@ -91,13 +98,17 @@ const STAGE2_TEMPLATES: Record<Mode, number[][]> = {
     [7, 10, 9, 8, 7], // dual operator: 5 -> b7 -> 6 -> b6 -> 5
   ],
   minor: [
-    [0, -1, -2, -4], // 1 -> #7 -> b7 -> b6 (minor lament bass / line cliché)
-    [7, 8, 9, 8], // 5 -> b6 -> 6 -> b6 (James Bond / minor cliché)
-    [0, 7, 8, 9, 8], // 1 -> 5 -> b6 -> 6 -> b6
+    // 4-note line clichés & dual-operator cells
+    [0, -1, -2, -4], // 1 -> #7 -> b7 -> b6 (minor lament bass)
+    [7, 8, 9, 8], // 5 -> b6 -> 6 -> b6 (minor line cliché)
     [7, 6, 5, 3], // 5 -> b5 -> 4 -> b3
     [3, 2, 1, 0], // b3 -> 2 -> b2 -> 1
     [0, 1, 2, 3], // 1 -> b2 -> 2 -> b3
-    [0, 6, 7, 11, 12], // dual operator: 1 -> #4 -> 5 -> #7 -> 1
+    [6, 7, 11, 12], // #4 -> 5 -> #7 -> 8
+    [-1, 0, 6, 7], // #7 -> 1 -> #4 -> 5
+    // 5-note line clichés & dual-operator lines
+    [0, 7, 8, 9, 8], // 1 -> 5 -> b6 -> 6 -> b6
+    [0, 6, 7, 11, 12], // dual operator: 1 -> #4 -> 5 -> #7 -> 8
     [3, 4, 5, 6, 7], // dual operator: b3 -> 3 -> 4 -> #4 -> 5
     [7, 6, 7, 1, 0], // dual operator: 5 -> #4 -> 5 -> b2 -> 1
     [0, -1, 0, 6, 7], // dual operator: 1 -> #7 -> 1 -> #4 -> 5
@@ -245,21 +256,22 @@ function buildStage1Candidate(mode: Mode, L: number, maxLeap: number, poolSet: S
 }
 
 function fitTemplateLength(template: number[], L: number, mode: Mode, maxLeap: number): number[] | null {
+  // Never slice notes off the end of a template: truncating chops off chromatic resolutions.
+  if (template.length > L) return null;
   let seq = [...template];
   const triad = TONIC_TRIAD[mode];
   // Shift into comfortable central register [-5, 19]
   if (Math.random() < 0.35 && seq.every((s) => s + 12 <= 19)) seq = seq.map((s) => s + 12);
   while (seq.length < L) {
-    // Prepend or append a tonic-triad anchor depending on stage structure
     const tailPc = pick(triad);
     const tailSemi = placeNear(seq[seq.length - 1], tailPc, maxLeap);
     if (tailSemi === null) return null;
     seq.push(tailSemi);
   }
-  if (seq.length > L) seq = seq.slice(0, L);
   for (let i = 1; i < seq.length; i++) {
     if (Math.abs(seq[i] - seq[i - 1]) > maxLeap) return null;
   }
+  if (!inScale(seq[seq.length - 1], mode)) return null;
   return seq;
 }
 
@@ -284,7 +296,9 @@ export function generateGrammarMelody(opts: GrammarOptions, maxAttempts = 250): 
     if (stage === 1) {
       seq = buildStage1Candidate(mode, effectiveLen, maxLeap, poolSet, opts.focusPc);
     } else if (stage === 2) {
-      const templates = STAGE2_TEMPLATES[mode].filter((t) => t.every((s) => poolSet.has(pc(s))));
+      const templates = STAGE2_TEMPLATES[mode].filter(
+        (t) => t.length <= effectiveLen && t.every((s) => poolSet.has(pc(s))),
+      );
       const focused =
         opts.focusPc !== null && opts.focusPc !== undefined
           ? templates.filter((t) => t.some((s) => pc(s) === opts.focusPc))
@@ -292,7 +306,9 @@ export function generateGrammarMelody(opts: GrammarOptions, maxAttempts = 250): 
       const src = focused.length ? focused : templates;
       if (src.length) seq = fitTemplateLength(pick(src), effectiveLen, mode, maxLeap);
     } else {
-      const motifs = STAGE3_MOTIFS[mode].filter((t) => t.every((s) => poolSet.has(pc(s))));
+      const motifs = STAGE3_MOTIFS[mode].filter(
+        (t) => t.length <= effectiveLen && t.every((s) => poolSet.has(pc(s))),
+      );
       const focused =
         opts.focusPc !== null && opts.focusPc !== undefined
           ? motifs.filter((t) => t.some((s) => pc(s) === opts.focusPc))
@@ -300,7 +316,7 @@ export function generateGrammarMelody(opts: GrammarOptions, maxAttempts = 250): 
       const src = focused.length ? focused : motifs;
       if (src.length) seq = fitTemplateLength(pick(src), effectiveLen, mode, maxLeap);
     }
-    if (!seq) continue;
+    if (!seq || !inScale(seq[seq.length - 1], mode)) continue;
 
     // Enforce maxChromaticNotes ceiling per stage (Stage 1: exact 1; Stage 2 & 3: 1..2)
     const chromCount = seq.filter((s) => !inScale(s, mode)).length;
@@ -366,9 +382,57 @@ const CANONICAL_PARITY_PAIRS: Record<Mode, { a: number[]; b: number[]; pcs: [num
   ],
 };
 
+/** Compute genuine Krumhansl–Schmuckler and normalized Bayesian key statistics for an arbitrary melody sequence. */
+export function evaluateSequenceMelody(semis: number[], mode: Mode, attempts = 1): Melody {
+  const ks = keyStats(semis, mode);
+  const b = bayesianKeyCheck(semis, 0, mode);
+  return {
+    semis: [...semis],
+    attempts,
+    keyRank: ks.aloneRank,
+    keyMargin: ks.margin,
+    bayesianRank: b.rank,
+    logLikelihoodMargin: b.margin,
+  };
+}
+
+function padParityToLength(seq: number[], wantLen: number): number[] {
+  if (wantLen <= 4 || seq.length >= wantLen) return [...seq];
+  // Prepend smooth tonic-triad anchor (0 or 4/3 depending on distance to seq[0]) so 5-note Stage 1 keeps 5 notes
+  const first = seq[0];
+  const anchor = Math.abs(0 - first) <= 7 ? 0 : first > 7 ? 12 : 0;
+  return [anchor, ...seq];
+}
+
 /**
- * Find or synthesize a Dual-Stream Parity minimal contrast partner for `prevTarget`,
- * or sample a fresh canonical parity pair targeting confused degrees `(i, j)`.
+ * Deterministically resolve the exact minimal-contrast partner of `prevTarget` from its `prevTag`
+ * (used on `pairPos === 1` so consecutive contrast trials never drift to an unrelated pair).
+ */
+export function resolveParityPartner(
+  mode: Mode,
+  prevTag: string,
+  prevTarget: number[],
+  pool: number[],
+): ParityContrastPair | null {
+  const poolSet = new Set(pool.map(pc));
+  const entry = CANONICAL_PARITY_PAIRS[mode].find(
+    (p) => p.tag === prevTag && p.a.every((s) => poolSet.has(pc(s))) && p.b.every((s) => poolSet.has(pc(s))),
+  );
+  if (!entry) return null;
+  const wantLen = prevTarget.length;
+  const candA = padParityToLength(entry.a, wantLen);
+  const candB = padParityToLength(entry.b, wantLen);
+  const prevPcs = prevTarget.map(pc).join(',');
+  const aMatches = candA.map(pc).join(',') === prevPcs || entry.a.map(pc).join(',') === prevTarget.slice(-entry.a.length).map(pc).join(',');
+  return {
+    first: [...prevTarget],
+    second: aMatches ? candB : candA,
+    tag: entry.tag,
+  };
+}
+
+/**
+ * Sample a canonical Dual-Stream Parity minimal contrast pair targeting confused degrees `(i, j)`.
  */
 export function pickParityPair(
   mode: Mode,
@@ -377,9 +441,9 @@ export function pickParityPair(
   confusedPair?: [number, number] | null,
 ): ParityContrastPair | null {
   const poolSet = new Set(pool.map(pc));
-  const wantLen = length <= 3 ? 3 : 4;
+  const baseLen = length <= 3 ? 3 : 4;
   let cands = CANONICAL_PARITY_PAIRS[mode].filter(
-    (p) => p.a.length === wantLen && p.a.every((s) => poolSet.has(pc(s))) && p.b.every((s) => poolSet.has(pc(s))),
+    (p) => p.a.length === baseLen && p.a.every((s) => poolSet.has(pc(s))) && p.b.every((s) => poolSet.has(pc(s))),
   );
   if (!cands.length) {
     cands = CANONICAL_PARITY_PAIRS[mode].filter(
@@ -399,9 +463,12 @@ export function pickParityPair(
   }
   const chosen = pick(cands);
   const flip = Math.random() < 0.5;
+  const firstRaw = flip ? chosen.b : chosen.a;
+  const secondRaw = flip ? chosen.a : chosen.b;
+  const targetLen = length >= 5 ? 5 : chosen.a.length;
   return {
-    first: flip ? [...chosen.b] : [...chosen.a],
-    second: flip ? [...chosen.a] : [...chosen.b],
+    first: padParityToLength(firstRaw, targetLen),
+    second: padParityToLength(secondRaw, targetLen),
     tag: chosen.tag,
   };
 }

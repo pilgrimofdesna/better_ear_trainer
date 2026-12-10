@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { TONIC_TRIAD, inScale, pc } from './theory';
 import { bayesianKeyCheck } from './keyfinder';
 import { generateMelody } from './melody';
-import { generateGrammarMelody, pickParityPair } from './grammar';
+import { evaluateSequenceMelody, generateGrammarMelody, pickParityPair, resolveParityPartner } from './grammar';
 import { generatePoly2, poly2Events } from './poly2';
 import { PAD_CHORDS, generatePadQuestion, padArpeggioThenFusedEvents, padChordEvents } from './pad';
 import { generateGuideToneQuestion, guideToneEvents } from './guidetone';
@@ -35,13 +35,14 @@ describe('Bayesian 24-key normalized log-likelihood evaluator', () => {
 
 describe('3-stage chromatic operator grammar & parity pairs', () => {
   for (const mode of ['major', 'minor'] as const) {
-    it(`${mode} Stage 1 (Diatonic Sandwich): pos 0..1 diatonic triad anchor, exact 1 chromatic note, rank 1`, () => {
+    it(`${mode} Stage 1 (Diatonic Sandwich): pos 0..1 diatonic triad anchor, exact 1 chromatic note, resolved ending, rank 1`, () => {
       for (const length of [4, 5]) {
         for (let i = 0; i < 60; i++) {
           const m = generateGrammarMelody({ mode, stage: 1, length, maxLeap: 7 });
           expect(m.semis).toHaveLength(length);
           expect(inScale(m.semis[0], mode)).toBe(true);
           expect(inScale(m.semis[1], mode)).toBe(true);
+          expect(inScale(m.semis[m.semis.length - 1], mode)).toBe(true);
           expect(
             TONIC_TRIAD[mode].includes(pc(m.semis[0])) || TONIC_TRIAD[mode].includes(pc(m.semis[1])),
           ).toBe(true);
@@ -54,21 +55,29 @@ describe('3-stage chromatic operator grammar & parity pairs', () => {
       }
     });
 
-    it(`${mode} Stage 2 (Line Cliché & Dual Operator): 1..2 chromatic notes, rank <= 2`, () => {
-      for (let i = 0; i < 50; i++) {
-        const m = generateGrammarMelody({ mode, stage: 2, length: 4, maxLeap: 8 });
-        const chrom = m.semis.filter((s) => !inScale(s, mode)).length;
-        expect(chrom).toBeGreaterThanOrEqual(1);
-        expect(chrom).toBeLessThanOrEqual(2);
-        expect(m.bayesianRank!).toBeLessThanOrEqual(2);
+    it(`${mode} Stage 2 (Line Cliché & Dual Operator): 1..2 chromatic notes, default maxLeap=7, always ends on resolved scale tone`, () => {
+      for (const length of [4, 5]) {
+        for (let i = 0; i < 60; i++) {
+          const m = generateGrammarMelody({ mode, stage: 2, length, maxLeap: 7 });
+          expect(m.semis).toHaveLength(length);
+          const chrom = m.semis.filter((s) => !inScale(s, mode)).length;
+          expect(chrom).toBeGreaterThanOrEqual(1);
+          expect(chrom).toBeLessThanOrEqual(2);
+          expect(inScale(m.semis[m.semis.length - 1], mode)).toBe(true);
+          expect(m.bayesianRank!).toBeLessThanOrEqual(2);
+          for (let j = 1; j < m.semis.length; j++) {
+            expect(Math.abs(m.semis[j] - m.semis[j - 1])).toBeLessThanOrEqual(7);
+          }
+        }
       }
     });
 
-    it(`${mode} Stage 3 (Unanchored Motif): opens on chromatic appoggiatura, rank <= 4`, () => {
+    it(`${mode} Stage 3 (Unanchored Motif): opens on chromatic appoggiatura, resolves to scale tone, rank <= 4`, () => {
       let chromaticOpenings = 0;
       for (let i = 0; i < 50; i++) {
-        const m = generateGrammarMelody({ mode, stage: 3, length: 3, maxLeap: 8 });
+        const m = generateGrammarMelody({ mode, stage: 3, length: 3, maxLeap: 7 });
         if (!inScale(m.semis[0], mode)) chromaticOpenings++;
+        expect(inScale(m.semis[m.semis.length - 1], mode)).toBe(true);
         expect(m.bayesianRank!).toBeLessThanOrEqual(4);
       }
       expect(chromaticOpenings).toBe(50);
@@ -85,6 +94,18 @@ describe('3-stage chromatic operator grammar & parity pairs', () => {
     const p81 = pickParityPair('major', 4, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], [8, 1]);
     expect(p81).not.toBeNull();
     expect(p81!.tag).toContain('8>7|1>0');
+
+    // Deterministic pairPos=1 partner lookup & real key evaluation (no hardcoded 0.2 fake margin)
+    const pool = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    const resolved = resolveParityPartner('major', p54!.tag, p54!.first, pool);
+    expect(resolved).not.toBeNull();
+    expect(resolved!.second.map(pc)).toEqual(p54!.second.map(pc));
+    const roundTrip = resolveParityPartner('major', p54!.tag, resolved!.second, pool);
+    expect(roundTrip!.second.map(pc)).toEqual(p54!.first.map(pc));
+
+    const eval3 = evaluateSequenceMelody([7, 6, 5], 'major');
+    expect(eval3.logLikelihoodMargin).not.toBe(0.2);
+    expect(Number.isFinite(eval3.keyMargin)).toBe(true);
   });
 
   it('requireClearKey keeps 2-note melodies in top 4 keys without cannibalizing chromaticShare', () => {

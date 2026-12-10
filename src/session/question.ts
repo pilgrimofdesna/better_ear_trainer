@@ -6,7 +6,12 @@
 import { type Mode, pc, pick, presetDegrees, uniform, midiToHz, rand } from '../music/theory';
 import { makeContext, type ContextKind, type ContextPhrase } from '../music/context';
 import { generateMelody, type Melody } from '../music/melody';
-import { generateGrammarMelody, pickParityPair } from '../music/grammar';
+import {
+  evaluateSequenceMelody,
+  generateGrammarMelody,
+  pickParityPair,
+  resolveParityPartner,
+} from '../music/grammar';
 import { generatePoly2 } from '../music/poly2';
 import { generatePadQuestion } from '../music/pad';
 import { generateGuideToneQuestion } from '../music/guidetone';
@@ -566,7 +571,7 @@ export function buildQuestion(a: BuildArgs): Question {
   let biasPattern: string | undefined;
   let biasLevel: Difficulty | undefined;
 
-  const makeCand = () =>
+  const makeCand = (focusPc?: number | null) =>
     useGrammar
       ? generateGrammarMelody({
           mode,
@@ -576,32 +581,43 @@ export function buildQuestion(a: BuildArgs): Question {
           maxLeap,
           maxKeyRank: grammarCfg.maxKeyRank,
           minLogLikelihoodMargin: grammarCfg.minLogLikelihoodMargin,
+          focusPc,
         })
       : generateMelody(opts, 120);
 
   if (biased) {
+    const dueRetry = a.retries?.due(a.index, (md, p) => md === mode && pool.includes(p)) ?? null;
+    const weakDegKey = model.pick(pool.map((p) => `deg:${m}:${p}`));
+    const targetFocusPc = dueRetry ? dueRetry.pc : +weakDegKey.split(':')[2];
+
     // Module 2 Dual-Stream Parity minimal contrast pairs when grammar or EMA sampler is active
-    if (useGrammar) {
-      const confusedPair = model.ema.samplePair(mode, pool);
+    const useParity = (useGrammar || !!s.useEmaSampler) && hasChromaticInPool && length >= 3;
+    if (useParity) {
+      const confusedPair =
+        model.ema.totalOffDiagonalMass(mode, pool) > 0.05
+          ? model.ema.samplePair(mode, pool)
+          : (() => {
+              const partner = model.confuser(mode, targetFocusPc, pool);
+              return partner !== null ? ([targetFocusPc, partner] as [number, number]) : null;
+            })();
       if (pairSecond && prevQ?.biasPattern?.startsWith('parity:')) {
-        const pair = pickParityPair(mode, prevQ.target.length, pool, confusedPair);
-        if (pair) {
-          const seq = pair.first.map(pc).join(',') === prevQ.target.map(pc).join(',') ? pair.second : pair.first;
-          melody = { semis: seq, attempts: 1, keyRank: 0, keyMargin: 0.2, bayesianRank: 1, logLikelihoodMargin: 0.2 };
-          biasPattern = pair.tag;
+        const resolved = resolveParityPartner(mode, prevQ.biasPattern, prevQ.target, pool);
+        if (resolved) {
+          melody = evaluateSequenceMelody(resolved.second, mode);
+          biasPattern = resolved.tag;
           timbre = orth ? orthogonalTimbre(timbres, prevQ.timbre) : prevQ.timbre;
         }
-      } else if (!pairSecond && Math.random() < 0.5) {
+      } else if (!pairSecond && !dueRetry && Math.random() < 0.5) {
         const pair = pickParityPair(mode, length, pool, confusedPair);
         if (pair) {
-          melody = { semis: pair.first, attempts: 1, keyRank: 0, keyMargin: 0.2, bayesianRank: 1, logLikelihoodMargin: 0.2 };
+          melody = evaluateSequenceMelody(pair.first, mode);
           biasPattern = pair.tag;
         }
       }
     }
 
     if (!melody) {
-      const cands = Array.from({ length: 32 }, makeCand);
+      const cands = Array.from({ length: 32 }, (_, idx) => makeCand(idx < 16 ? targetFocusPc : null));
       const pcs = (x: Melody) => x.semis.map(pc);
       if (pairSecond) {
         const before = prevQ!.target.map(pc);
