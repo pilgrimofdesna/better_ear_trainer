@@ -391,10 +391,27 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     }
   });
 
-  // ---- v0.11 Bayesian tonicization drift check on dictation errors ----
-  // Checks how often a wrong note after a right first note fits a shifted major scale (e.g. +5 F major, +1 Db major)
-  const drift = { eligible: 0, matched: 0, subdominant5: 0, neapolitan1: 0 };
+  // ---- v0.11 Bayesian tonicization drift check on dictation errors (with chance baseline) ----
+  // Checks how often a wrong note after a right first note fits a shifted major scale (e.g. +5 F major, +1 Db major,
+  // or parallel/relative major when in minor), alongside the exact chance expectation across the 11 wrong choices.
+  const drift = { eligible: 0, matched: 0, expected: 0, subdominant5: 0, neapolitan1: 0 };
   const majorSet = new Set(SCALES.major);
+  const fitsShiftedMajor = (p0: number, p1: number, cand: number, mode: TrialRec['mode']) => {
+    let hitAny = false;
+    let sub5 = false;
+    let neap1 = false;
+    for (let delta = 0; delta < 12; delta++) {
+      if (delta === 0 && mode === 'major') continue;
+      const s0 = pc(p0 - delta);
+      const s1 = pc(p1 - delta);
+      if (majorSet.has(s0) && majorSet.has(s1) && cand === s1) {
+        hitAny = true;
+        if (delta === 5) sub5 = true;
+        if (delta === 1) neap1 = true;
+      }
+    }
+    return { hitAny, sub5, neap1 };
+  };
   all.forEach((t, i) => {
     if (!use(i) || t.exercise !== 'dictation' || t.target.length < 2) return;
     if (!scored(t, 0) || !scored(t, 1) || !t.correct[0] || t.correct[1]) return;
@@ -402,17 +419,17 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     const p0 = pc(t.target[0]);
     const p1 = pc(t.target[1]);
     const a1 = t.answer[1];
-    let hitAny = false;
-    for (let delta = 1; delta < 12; delta++) {
-      const s0 = pc(p0 - delta);
-      const s1 = pc(p1 - delta);
-      if (majorSet.has(s0) && majorSet.has(s1) && a1 === s1) {
-        hitAny = true;
-        if (delta === 5) drift.subdominant5++;
-        if (delta === 1) drift.neapolitan1++;
-      }
+    const obs = fitsShiftedMajor(p0, p1, a1, t.mode);
+    if (obs.hitAny) drift.matched++;
+    if (obs.sub5) drift.subdominant5++;
+    if (obs.neap1) drift.neapolitan1++;
+
+    let chanceHits = 0;
+    for (let w = 0; w < 12; w++) {
+      if (w === p1) continue;
+      if (fitsShiftedMajor(p0, p1, w, t.mode).hitAny) chanceHits++;
     }
-    if (hitAny) drift.matched++;
+    drift.expected += chanceHits / 11;
   });
 
   // ---- v0.11 poly2 breakdown (lower vs upper voice, motion type, stage) ----

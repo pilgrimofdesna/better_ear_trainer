@@ -77,6 +77,25 @@ export function withHints(trials: TrialRec[], sessions: SessionRec[]): TrialRec[
  * deliberation. NaN where it can't be measured: unscored notes, inputs made before the note
  * sounded, and old records (no tPlays) whose onset a replay overwrote.
  */
+function noteOnsetOffsetMs(t: TrialRec, i: number, ioiMs: number): number {
+  if (t.exercise === 'pad') return 0; // simultaneous 4-voice chord onset
+  if (t.exercise === 'poly2' && t.poly2) {
+    const lowLen = t.poly2.lowerVoice.length;
+    const upLen = t.poly2.upperVoice.length;
+    const totalSpanMs = Math.max(lowLen, upLen) * ioiMs;
+    if (i < lowLen) {
+      return t.poly2.lowerBeats?.[i] !== undefined
+        ? t.poly2.lowerBeats[i] * ioiMs
+        : (i * totalSpanMs) / Math.max(1, lowLen);
+    }
+    const ui = i - lowLen;
+    return t.poly2.upperBeats?.[ui] !== undefined
+      ? t.poly2.upperBeats[ui] * ioiMs
+      : (ui * totalSpanMs) / Math.max(1, upLen);
+  }
+  return i * ioiMs;
+}
+
 export function noteLatencies(t: TrialRec): number[] {
   const onsetKnown = t.tPlays !== undefined || t.replays + t.contextReplays === 0;
   const ioi = (t.noteIoi ?? t.noteDur) * 1000; // onset to onset (longer than noteDur when notes are spaced)
@@ -86,7 +105,7 @@ export function noteLatencies(t: TrialRec): number[] {
       ? [t.tSubmit - t.tAudioStart]
       : t.target.map((_, i) => {
           const k = asked.indexOf(i);
-          return (k < 0 ? NaN : (t.tInputs[k] ?? NaN)) - (t.tAudioStart + i * ioi);
+          return (k < 0 ? NaN : (t.tInputs[k] ?? NaN)) - (t.tAudioStart + noteOnsetOffsetMs(t, i, ioi));
         });
   return raw.map((x, i) => (onsetKnown && scored(t, i) && x >= 0 ? x : NaN));
 }
@@ -150,6 +169,29 @@ export function dictationPatterns(target: number[], mode: Mode): string[] {
   return [...keys];
 }
 
+/** Poly2 keys: degrees, voice positions, and intra-voice moves only (never across the lower->upper seam). */
+export function poly2Patterns(lowerVoice: number[], upperVoice: number[], mode: Mode): string[] {
+  const m = modeTag(mode);
+  const keys = new Set<string>();
+  const addVoice = (voice: number[], baseIdx: number) => {
+    voice.forEach((s, vi) => {
+      const idx = baseIdx + vi;
+      keys.add(`deg:${m}:${pc(s)}`);
+      keys.add(`pos:${m}:${pc(s)}@${idx}`);
+      if (vi > 0) {
+        const a = pc(voice[vi - 1]);
+        const b = pc(s);
+        const delta = s - voice[vi - 1];
+        keys.add(`int:${m}:${a}>${b}`);
+        keys.add(`sInt:${m}:${a}>${b}@${fmtSignedSemi(delta)}`);
+      }
+    });
+  };
+  addVoice(lowerVoice, 0);
+  addVoice(upperVoice, lowerVoice.length);
+  return [...keys];
+}
+
 /** Pattern keys a trial exercises, recomputed from its fields (see the key list above). */
 export const trialPatterns = (t: TrialRec): string[] => {
   if (t.exercise === 'single') return singlePatterns(t);
@@ -158,6 +200,9 @@ export const trialPatterns = (t: TrialRec): string[] => {
     const keys = new Set<string>([`fn:${m}:${t.pad.chordFunctionTag}`, `bass:${m}:${t.pad.responsePhases.bassDegree}`]);
     t.target.forEach((s, i) => scored(t, i) && keys.add(`deg:${m}:${pc(s)}`));
     return [...keys];
+  }
+  if (t.exercise === 'poly2' && t.poly2) {
+    return poly2Patterns(t.poly2.lowerVoice, t.poly2.upperVoice, t.mode);
   }
   return dictationPatterns(t.target, t.mode);
 };
@@ -169,6 +214,7 @@ export function patternNotes(t: TrialRec, key: string): number[] {
   if (m !== modeTag(t.mode) || body === undefined) return [];
   const notes = new Set<number>();
   const pcs = t.target.map(pc);
+  const seamIdx = t.exercise === 'poly2' && t.poly2 ? t.poly2.lowerVoice.length : -1;
   if (kind === 'deg') pcs.forEach((p, i) => p === +body && notes.add(i));
   if (kind === 'bass' && pcs.length) {
     if (pcs[0] === +body) notes.add(0);
@@ -179,14 +225,18 @@ export function patternNotes(t: TrialRec, key: string): number[] {
   }
   if (kind === 'int') {
     const [a, b] = body.split('>').map(Number);
-    for (let i = 1; i < pcs.length; i++) if (pcs[i - 1] === a && pcs[i] === b) notes.add(i - 1).add(i);
+    for (let i = 1; i < pcs.length; i++) {
+      if (i !== seamIdx && pcs[i - 1] === a && pcs[i] === b) notes.add(i - 1).add(i);
+    }
   }
   if (kind === 'sInt') {
     const [pairPart, deltaPart] = body.split('@');
     const [a, b] = pairPart.split('>').map(Number);
     const wantDelta = Number(deltaPart);
     for (let i = 1; i < t.target.length; i++) {
-      if (pcs[i - 1] === a && pcs[i] === b && t.target[i] - t.target[i - 1] === wantDelta) notes.add(i - 1).add(i);
+      if (i !== seamIdx && pcs[i - 1] === a && pcs[i] === b && t.target[i] - t.target[i - 1] === wantDelta) {
+        notes.add(i - 1).add(i);
+      }
     }
   }
   return [...notes].filter((i) => scored(t, i)).sort((a, b) => a - b);
@@ -222,13 +272,14 @@ export function outcomes(t: TrialRec, slowMs: number): Outcome[] {
   }
   // Note: t.correct[i] measures pure pitch-class degree accuracy (even when octaveMode is on),
   // so an octave-only miss never penalises deg:*, pos:*, int:*, or sInt:* weakness weights.
+  const seamIdx = t.exercise === 'poly2' && t.poly2 ? t.poly2.lowerVoice.length : -1;
   t.target.forEach((s, i) => {
     const p = pc(s);
     if (scored(t, i)) {
       const err = t.correct[i] ? soft : 1;
       out.push({ key: `deg:${m}:${p}`, err }, { key: `pos:${m}:${p}@${i}`, err });
     }
-    if (i > 0 && t.exercise !== 'poly2') {
+    if (i > 0 && i !== seamIdx) {
       const notes = [i - 1, i].filter((j) => scored(t, j));
       if (notes.length) {
         const a = pc(t.target[i - 1]);
@@ -326,6 +377,7 @@ export class WeaknessModel {
     }
     // what each degree gets mistaken for (pure pitch-class answer; octave misses do not count as degree confusions)
     const m = modeTag(t.mode);
+    const emaObs: { targetPc: number; answerPc: number }[] = [];
     t.target.forEach((s, i) => {
       if (!scored(t, i)) return;
       const targetPc = pc(s);
@@ -336,12 +388,10 @@ export class WeaknessModel {
       for (const [a, w] of row) row.set(a, w * this.recency);
       if (!t.correct[i] && ansPc >= 0) row.set(ansPc, (row.get(ansPc) ?? 0) + 1);
       if (ansPc >= 0 && ansPc < 12) {
-        this.ema.observeDegree(t.mode, targetPc, ansPc);
-        if (i > 0 && t.exercise !== 'poly2' && scored(t, i - 1)) {
-          this.ema.observeTransition(t.mode, pc(t.target[i - 1]), targetPc, ansPc);
-        }
+        emaObs.push({ targetPc, answerPc: ansPc });
       }
     });
+    this.ema.observeTrial(t.mode, emaObs);
   }
 
   private decayed(key: string): Stat {
@@ -515,5 +565,13 @@ export class RetryQueue {
 
   get size() {
     return this.items.length;
+  }
+
+  snapshot(): Retry[] {
+    return this.items.map((x) => ({ ...x }));
+  }
+
+  restore(snap: Retry[]) {
+    this.items = snap.map((x) => ({ ...x }));
   }
 }

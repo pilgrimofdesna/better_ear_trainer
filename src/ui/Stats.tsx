@@ -369,44 +369,50 @@ export function Stats() {
             <MasteryMap rows={map} />
           </div>
 
-          {ex === 'dictation' && a.errorTypes.ok + a.errorTypes.shifted + a.errorTypes.firstWrong + a.errorTypes.laterWrong > 0 && (
-            <div class="card">
-              <h2>멜로디가 틀리는 방식 & 전조 저항</h2>
-              <p class="muted small">
-                "통째로 밀림"은 첫 음은 틀렸는데 음 사이 간격은 다 맞은 경우예요. 으뜸음이 아니라 앞 음 기준으로 듣고 있다는 신호입니다.
-              </p>
-              {(() => {
-                const e = a.errorTypes;
-                const total = e.ok + e.shifted + e.firstWrong + e.laterWrong;
-                const parts: [string, number, string][] = [
-                  ['모두 정답', e.ok, 'var(--gold)'],
-                  ['통째로 밀림', e.shifted, '#c39bff'],
-                  ['첫 음부터 틀림', e.firstWrong, 'var(--bad)'],
-                  ['뒤 음만 틀림', e.laterWrong, 'var(--sky)'],
-                ];
-                return (
-                  <>
-                    <div class="stack" role="img" aria-label="멜로디 오류 유형 비율">
-                      {parts.map(([, n, color]) => (
-                        <span style={{ width: `${(100 * n) / total}%`, background: color }} />
-                      ))}
-                    </div>
-                    <div class="legend">
-                      {parts.map(([name, n, color]) => (
-                        <span>
-                          <i style={{ background: color }} />
-                          {name} {fmt(n / total)} ({n})
-                        </span>
-                      ))}
-                    </div>
-                  </>
-                );
-              })()}
-              {a.drift.eligible > 0 && (
-                <p class="muted small">
-                  첫 음을 맞힌 뒤 둘째 음을 틀린 {a.drift.eligible}문제 중 {a.drift.matched}문제({fmt(a.drift.matched / a.drift.eligible)})가 인접 장조 회전(버금딸림 +5반음 {a.drift.subdominant5}건, 반음 위 +1반음 {a.drift.neapolitan1}건 포함) 패턴과 일치합니다.
-                </p>
-              )}
+          {ex === 'dictation' &&
+            (a.errorTypes.ok + a.errorTypes.shifted + a.errorTypes.firstWrong + a.errorTypes.laterWrong > 0 ||
+              a.conditions.keyClarity.length > 0 ||
+              a.moves.step.n + a.moves.third.n + a.moves.leap.n > 0) && (
+              <div class="card">
+                <h2>멜로디가 틀리는 방식 & 전조 저항</h2>
+                {(() => {
+                  const e = a.errorTypes;
+                  const total = e.ok + e.shifted + e.firstWrong + e.laterWrong;
+                  if (total === 0) return null;
+                  const parts: [string, number, string][] = [
+                    ['모두 정답', e.ok, 'var(--gold)'],
+                    ['통째로 밀림', e.shifted, '#c39bff'],
+                    ['첫 음부터 틀림', e.firstWrong, 'var(--bad)'],
+                    ['뒤 음만 틀림', e.laterWrong, 'var(--sky)'],
+                  ];
+                  return (
+                    <>
+                      <p class="muted small">
+                        "통째로 밀림"은 첫 음은 틀렸는데 음 사이 간격은 다 맞은 경우예요. 으뜸음이 아니라 앞 음 기준으로 듣고 있다는 신호입니다.
+                      </p>
+                      <div class="stack" role="img" aria-label="멜로디 오류 유형 비율">
+                        {parts.map(([, n, color]) => (
+                          <span style={{ width: `${(100 * n) / total}%`, background: color }} />
+                        ))}
+                      </div>
+                      <div class="legend">
+                        {parts.map(([name, n, color]) => (
+                          <span>
+                            <i style={{ background: color }} />
+                            {name} {fmt(n / total)} ({n})
+                          </span>
+                        ))}
+                      </div>
+                    </>
+                  );
+                })()}
+                {a.drift.eligible > 0 && (
+                  <p class="muted small">
+                    첫 음을 맞힌 뒤 둘째 음을 틀린 {a.drift.eligible}문제 중 {a.drift.matched}문제({fmt(a.drift.matched / a.drift.eligible)}, 우연 기대치{' '}
+                    {fmt(a.drift.expected / a.drift.eligible)} / {a.drift.expected.toFixed(1)}건)가 인접 장조 회전(버금딸림 +5반음 {a.drift.subdominant5}건, 반음 위 +1반음{' '}
+                    {a.drift.neapolitan1}건 포함) 패턴과 일치합니다.
+                  </p>
+                )}
               {a.conditions.keyClarity.length > 0 && (
                 <>
                   <h3>조성 선명도별 (melodyKeyRank)</h3>

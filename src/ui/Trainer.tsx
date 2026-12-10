@@ -129,6 +129,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     staircase: new IoiStaircase(settings.value.dictation.grammar.adaptiveIoiMs),
     index: 0,
     prevQ: null as Question | null,
+    prevQBeforeAsk: null as Question | null,
     prevTargetPc: null as number | null,
     lastContext: null as ContextPhrase | null,
     contextPlayed: false,
@@ -136,6 +137,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     tPresented: 0,
     pres: noPresentation(),
     tInputs: [] as number[],
+    tFirstAction: undefined as number | undefined,
     replays: 0,
     contextReplays: 0,
     aided: 0,
@@ -146,7 +148,17 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     lastSubmit: null as number | null,
     answered: null as { trialId: Promise<number>; sessionId: number } | null,
     history: [] as TrialRec[],
-    last: null as { trialId: Promise<number>; sessionId: number; rec: TrialRec; voided: boolean } | null,
+    last: null as {
+      trialId: Promise<number>;
+      sessionId: number;
+      rec: TrialRec;
+      voided: boolean;
+      prevIndex: number;
+      prevQ: Question | null;
+      prevTargetPc: number | null;
+      prevStaircase: { stepIdx: number; streak: number };
+      prevRetries: ReturnType<RetryQueue['snapshot']>;
+    } | null,
     timers: [] as number[],
     advance: 0,
     glitch: false,
@@ -320,6 +332,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     st.asking = true;
     st.contextPlayed = !!question.context;
     if (question.context) st.lastContext = question.context;
+    st.prevQBeforeAsk = st.prevQ;
     st.prevQ = question;
     if (exercise === 'dictation') {
       st.droneOn = question.droneLevel ? { hz: question.tonicHz, level: question.droneLevel } : null;
@@ -330,6 +343,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     }
     st.pres = noPresentation();
     st.tInputs = [];
+    st.tFirstAction = undefined;
     st.replays = 0;
     st.contextReplays = 0;
     st.aided = 0;
@@ -374,8 +388,11 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
       extra.allCorrect !== undefined ? extra.allCorrect : question.octave ? octaveAllCorrect : degreeAllCorrect;
     const cmp = !allCorrect && (settings.value.autoCompare ?? true);
     const sessionId = (await st.sessionId)!;
+    const firstAction = st.tFirstAction ?? st.tInputs[0];
     const rtOnsetMs =
-      st.tInputs.length && st.pres.tAudioStart ? st.tInputs[0] - st.pres.tAudioStart : tSubmit - st.pres.tAudioStart;
+      firstAction !== undefined && st.pres.tAudioStart
+        ? firstAction - st.pres.tAudioStart
+        : tSubmit - st.pres.tAudioStart;
 
     const rec: TrialRec = {
       sessionId,
@@ -444,10 +461,25 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
       ...extra,
     };
 
+    const prevIndex = st.index;
+    const prevTargetPc = st.prevTargetPc;
+    const prevStaircase = st.staircase.snapshot();
+    const prevRetries = st.retries.snapshot();
+
     const trialId = addTrial(rec);
     trialId.catch((e) => console.error('trial not saved', e));
     st.answered = { trialId, sessionId };
-    st.last = { trialId, sessionId, rec, voided: false };
+    st.last = {
+      trialId,
+      sessionId,
+      rec,
+      voided: false,
+      prevIndex,
+      prevQ: st.prevQBeforeAsk,
+      prevTargetPc,
+      prevStaircase,
+      prevRetries,
+    };
     st.history.push(rec);
     st.model.add(rec);
     st.answer = answer;
@@ -472,11 +504,12 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
       }
     }
 
-    // Re-schedule missed degrees (pure degree miss only, never octave-only miss)
+    // Re-schedule missed degrees (pure degree miss or pad chord-function miss; never octave-only miss)
     const missed = asked.find((i) => !correct[i]);
-    if (missed !== undefined) {
+    const padFnMissed = exercise === 'pad' && question.pad && !allCorrect && missed === undefined;
+    if (missed !== undefined || padFnMissed) {
       const cond = exercise === 'single' ? { register: question.registerOctave, timbre: question.timbre } : {};
-      st.retries.miss(question.mode, pc(question.target[missed]), st.index, cond);
+      st.retries.miss(question.mode, pc(question.target[missed ?? 0]), st.index, cond);
     } else if (question.biasPattern?.startsWith('retry:') && !st.aided) {
       st.retries.pass(question.mode, +question.biasPattern.split(':')[2], st.index);
     }
@@ -661,7 +694,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     const st = r.current;
     if (!q || q.exercise !== 'pad' || st.phase === 'feedback' || st.padStage !== 'phase1') return;
     if (!canAnswerNow(st.phase, q)) return;
-    st.tInputs.push(wall());
+    st.tFirstAction ??= wall();
     navigator.vibrate?.(8);
     setPadFn(tag);
     checkPadPhaseAdvance(q, st.padBass, tag);
@@ -680,16 +713,19 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     }
     if (!canAnswerNow(st.phase, q)) return;
 
-    st.tInputs.push(wall());
+    const now = wall();
+    st.tFirstAction ??= now;
     navigator.vibrate?.(8);
 
     if (q.exercise === 'pad') {
       if (st.padStage === 'phase1') {
+        if ((q.pad?.tier ?? 1) === 1) st.tInputs = [now];
         setPadBass(p);
         checkPadPhaseAdvance(q, p, st.padFn);
         return;
       }
-      // Phase 2: 4-note bottom-to-top extractive arpeggio
+      // Phase 2: 4-note bottom-to-top extractive arpeggio (1-to-1 aligned with asked = [0, 1, 2, 3])
+      st.tInputs.push(now);
       const nextInput = [...st.input, p];
       setInputs(nextInput, [...st.blocks, block]);
       if (nextInput.length >= 4) {
@@ -698,6 +734,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
       return;
     }
 
+    st.tInputs.push(now);
     const nextInput = [...st.input, p];
     setInputs(nextInput, [...st.blocks, block]);
     if (nextInput.length >= askedOf(q).length) void submit(q, nextInput);
@@ -711,11 +748,9 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
         if (st.input.length > 0) {
           st.tInputs.pop();
           setInputs(st.input.slice(0, -1), st.blocks.slice(0, -1));
-        } else {
-          setPadStage('phase1');
-          setPadBass(null);
         }
       } else {
+        st.tInputs = [];
         setPadBass(null);
         setPadFn(null);
       }
@@ -828,6 +863,15 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     last.trialId.then((id) => voidTrial(id, last.sessionId)).catch((e) => console.error('withdraw not saved', e));
     st.history = st.history.filter((t) => t !== last.rec);
     st.model = new WeaknessModel(st.history, 150, SELECTION_RECENCY);
+    st.index = last.prevIndex;
+    st.prevQ = last.prevQ;
+    st.prevTargetPc = last.prevTargetPc;
+    st.staircase.restore(last.prevStaircase);
+    st.retries.restore(last.prevRetries);
+    setIoiMs(st.staircase.currentIoiMs);
+    if (exercise === 'dictation' && last.rec.adaptiveIoi) {
+      patch((x) => (x.dictation.grammar.adaptiveIoiMs = st.staircase.currentIoiMs));
+    }
     setTally((t) => ({ n: t.n - 1, ok: t.ok - (last.rec.allCorrect && !last.rec.aided ? 1 : 0), streak: 0 }));
     setNotice('방금 기록을 지웠어요. 통계와 출제에서 빠져요');
     window.setTimeout(() => setNotice(''), 2500);

@@ -2,7 +2,16 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { EmaConfusionMatrix } from './confusion';
 import { IOI_LADDER_MS, IoiStaircase, chooseSperlingReport } from './staircase';
-import { BlockSchedule, SELECTION_RECENCY, WeaknessModel, noteLatencies, outcomes, patternNotes } from './model';
+import {
+  BlockSchedule,
+  SELECTION_RECENCY,
+  WeaknessModel,
+  noteLatencies,
+  outcomes,
+  patternNotes,
+  poly2Patterns,
+  trialPatterns,
+} from './model';
 import { analyze } from './stats';
 import { buildQuestion, freeContour, type Question } from '../session/question';
 import { DEFAULTS, type Settings } from '../settings';
@@ -317,6 +326,126 @@ describe('v0.11 EMA 12x12 Confusion Matrix & Boltzmann Softmax Sampler', () => {
     // Mastered over 60 clean answers -> off-diagonal mass decays by 0.95^60 < 0.05
     for (let i = 0; i < 60; i++) ema.observeDegree('major', 8, 8);
     expect(ema.symmetricMass('major', 8, 1)).toBeLessThan(0.5);
+
+    // Multi-note dictation trial decays once per trial (0.95^1), not once per note (0.95^5)
+    const emaTrial = new EmaConfusionMatrix(0.95, 3.0);
+    emaTrial.observeDegree('major', 8, 1); // mass = 1.0
+    emaTrial.observeTrial('major', [
+      { targetPc: 0, answerPc: 0 },
+      { targetPc: 4, answerPc: 4 },
+      { targetPc: 7, answerPc: 7 },
+      { targetPc: 6, answerPc: 6 },
+      { targetPc: 7, answerPc: 7 },
+    ]);
+    expect(emaTrial.symmetricMass('major', 8, 1)).toBeCloseTo(0.95, 6);
+  });
+});
+
+describe('v0.11 telemetry invariants: pad/poly2 latencies, no cross-voice seam intervals, and drift baseline', () => {
+  it('computes simultaneous onset latencies for pad, concurrent voice latencies for poly2, and zero cross-voice seam intervals', () => {
+    const padQ = buildQuestion({
+      exercise: 'pad',
+      s: { ...DEFAULTS, pad: { ...DEFAULTS.pad, tier: 2 } },
+      slot: { selection: 'random', blockPos: 0, pairPos: 0 },
+      model: new WeaknessModel(),
+      index: 0,
+      prevRef: null,
+      prevTargetPc: null,
+    });
+    const padTrial: TrialRec = {
+      sessionId: 1,
+      exercise: 'pad',
+      index: 0,
+      mode: padQ.mode,
+      choiceSet: padQ.choiceSet,
+      degreePool: padQ.degreePool,
+      contextPlayed: true,
+      drone: false,
+      tonicPc: 0,
+      detuneCents: 0,
+      tonicHz: 261.63,
+      timbre: 'pad',
+      contextTimbre: 'epiano',
+      noteDur: 1.8,
+      noteIoi: 1.8,
+      target: padQ.target,
+      registerOctave: padQ.registerOctave,
+      selection: 'random',
+      blockPos: 0,
+      pairPos: 0,
+      patterns: padQ.patterns,
+      answer: padQ.target.map(pc),
+      correct: [true, true, true, true],
+      allCorrect: true,
+      tPresented: 1000,
+      tAudioStart: 2000,
+      tAudioEnd: 3800,
+      tPlays: [2000],
+      // Phase 2 arpeggio entered at 4200, 4500, 4800, 5100 -> all 4 chord voices sounded at tAudioStart=2000!
+      tInputs: [4200, 4500, 4800, 5100],
+      tSubmit: 5100,
+      rtMs: 1300,
+      rtOnsetMs: 1900,
+      sincePrevMs: null,
+      replays: 0,
+      contextReplays: 0,
+      probes: 0,
+      pad: padQ.pad,
+    };
+    expect(noteLatencies(padTrial)).toEqual([2200, 2500, 2800, 3100]);
+
+    // Poly2: lower [0, 2] (onsets 2000, 2750) + upper [16, 14] (onsets 2000, 2750)
+    const polyPats = poly2Patterns([0, 2], [16, 14], 'major');
+    expect(polyPats).toContain('int:M:0>2');
+    expect(polyPats).toContain('int:M:4>2');
+    // Must NEVER log bogus seam jump 2 -> 16 (int:M:2>4 / +14 semitones)
+    expect(polyPats).not.toContain('int:M:2>4');
+    expect(polyPats.some((k) => k.includes('@+14'))).toBe(false);
+
+    const polyTrial: TrialRec = {
+      ...padTrial,
+      exercise: 'poly2',
+      pad: undefined,
+      noteDur: 0.75,
+      noteIoi: 0.75,
+      target: [0, 2, 16, 14],
+      answer: [0, 2, 4, 2],
+      tInputs: [3800, 4100, 4400, 4700],
+      poly2: {
+        exercise: 'poly2',
+        stage: 1,
+        length: 2,
+        subdivision: '1:1',
+        motionType: 'contrary',
+        lowerVoice: [0, 2],
+        upperVoice: [16, 14],
+        lowerTimbre: 'epiano',
+        upperTimbre: 'flute',
+        inputOrder: 'low_first',
+      },
+    };
+    expect(trialPatterns(polyTrial)).not.toContain('int:M:2>4');
+    expect(patternNotes(polyTrial, 'int:M:2>4')).toEqual([]);
+    // Both lower[0] and upper[0] sounded at t=2000; lower[1] and upper[1] sounded at t=2750
+    expect(noteLatencies(polyTrial)).toEqual([1800, 1350, 2400, 1950]);
+
+    // Drift expected chance baseline on [10, 9] answered as [10, 4]
+    const driftTrial: TrialRec = {
+      ...padTrial,
+      exercise: 'dictation',
+      pad: undefined,
+      target: [10, 9],
+      answer: [10, 4],
+      correct: [true, false],
+      allCorrect: false,
+      tInputs: [2500, 2900],
+    };
+    const da = analyze([driftTrial]);
+    expect(da.drift.eligible).toBe(1);
+    expect(da.drift.matched).toBe(1);
+    expect(da.drift.subdominant5).toBe(1);
+    expect(da.drift.expected).toBeGreaterThan(0);
+    expect(da.drift.expected).toBeLessThan(1);
   });
 });
 

@@ -35,6 +35,8 @@ export interface Poly2TrialPayload {
   motionType: 'contrary' | 'oblique' | 'parallel_3_6';
   upperVoice: number[]; // semitone offsets from tonic, e.g. [16, 14, 12]
   lowerVoice: number[]; // semitone offsets from tonic, e.g. [0, -1, 0]
+  upperBeats?: number[]; // explicit beat onsets for upperVoice (0-based, in beats)
+  lowerBeats?: number[]; // explicit beat onsets for lowerVoice (0-based, in beats)
   upperTimbre: string; // Stage 1 "flute" -> Stage 2 "epiano"
   lowerTimbre: string; // "epiano"
   inputOrder: 'low_first'; // enforce lower voice retrieval before upper voice

@@ -18,6 +18,7 @@ import {
   type WeaknessModel,
   dictationPatterns,
   modeTag,
+  poly2Patterns,
   singlePatterns,
   tagMode,
 } from '../adaptive/model';
@@ -225,7 +226,7 @@ export function buildQuestion(a: BuildArgs): Question {
       choiceSet,
       degreePool: choiceSet,
       biasPattern,
-      patterns: dictationPatterns(gen.target, ref.mode),
+      patterns: poly2Patterns(gen.payload.lowerVoice, gen.payload.upperVoice, ref.mode),
       poly2: gen.payload,
       poly2BeatDur: gen.beatDur,
     };
@@ -241,13 +242,20 @@ export function buildQuestion(a: BuildArgs): Question {
     const context = newKey ? makeContext(ref.mode, ['cadence']) : null;
 
     let focusTag: string | null = null;
+    let focusBassPc: number | null = null;
     let biasPattern: string | undefined;
     if (biased) {
       const m = modeTag(ref.mode);
-      const fnChoices = generatePadQuestion({ mode: ref.mode, tier: s.pad.tier, includeSecondary: s.pad.includeSecondary }).functionChoices;
-      const fnKey = model.pick(fnChoices.map((tag) => `fn:${m}:${tag}`));
-      focusTag = fnKey.split(':').slice(2).join(':');
-      biasPattern = fnKey;
+      const retry = a.retries?.due(a.index, (md) => md === ref.mode) ?? null;
+      if (retry) {
+        focusBassPc = retry.pc;
+        biasPattern = `retry:${m}:${retry.pc}`;
+      } else {
+        const fnChoices = generatePadQuestion({ mode: ref.mode, tier: s.pad.tier, includeSecondary: s.pad.includeSecondary }).functionChoices;
+        const fnKey = model.pick(fnChoices.map((tag) => `fn:${m}:${tag}`));
+        focusTag = fnKey.split(':').slice(2).join(':');
+        biasPattern = fnKey;
+      }
     }
 
     const { payload, functionChoices } = generatePadQuestion({
@@ -255,6 +263,7 @@ export function buildQuestion(a: BuildArgs): Question {
       tier: s.pad.tier,
       includeSecondary: s.pad.includeSecondary,
       focusTag,
+      focusBassPc,
     });
     const choiceSet = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
     // Tier 1 asks only bass (target[0]) + function tag; Tier 2 asks all 4 chord tones bottom-to-top
@@ -431,11 +440,19 @@ export function buildQuestion(a: BuildArgs): Question {
           const p = pair[0];
           const key = `deg:${m}:${p}`;
           const level = model.difficulty(key);
+          const cond = (keys: string[], prior?: (k: string) => number) =>
+            model.pickCondition(keys, level, prior).split('@')[1];
           plan = {
             mode: chosenMode,
             pc: p,
-            oct: pick(octaves),
-            timbre: pick(timbres),
+            oct: +cond(octaves.map((o) => `reg:${m}:${p}@${o}`)),
+            timbre: cond(timbres.map((t) => `tim:${m}:${p}@${t}`)) as TimbreId,
+            ctx: s.contextKinds.length
+              ? (cond(
+                  s.contextKinds.map((k) => `ctx:${m}:${p}@${k}`),
+                  (k) => CONTEXT_PRIOR[k.split('@')[1] as ContextKind] ?? 0,
+                ) as ContextKind)
+              : undefined,
             pattern: `ema:${m}:${pair[0]}>${pair[1]}`,
             level,
           };

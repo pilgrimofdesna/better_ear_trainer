@@ -67,6 +67,15 @@ export class IoiStaircase {
     return this.streak;
   }
 
+  snapshot(): { stepIdx: number; streak: number } {
+    return { stepIdx: this.stepIdx, streak: this.streak };
+  }
+
+  restore(snap: { stepIdx: number; streak: number }) {
+    this.stepIdx = Math.max(0, Math.min(IOI_LADDER_MS.length - 1, snap.stepIdx));
+    this.streak = Math.max(0, snap.streak);
+  }
+
   record(outcome: StaircaseTrialOutcome): { passed: boolean; nextIoiMs: number; changed: boolean } {
     const passed = IoiStaircase.isPass(outcome);
     const prevIdx = this.stepIdx;
