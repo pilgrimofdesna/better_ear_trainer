@@ -8,7 +8,7 @@ import { buildQuestion, noPresentation, notePlayback, type Question } from '../s
 import { BlockSchedule, RetryQueue, SELECTION_RECENCY, WeaknessModel, withHints } from '../adaptive/model';
 import { IoiStaircase } from '../adaptive/staircase';
 import { poly2Events } from '../music/poly2';
-import { padArpeggioThenFusedEvents, padChordEvents } from '../music/pad';
+import { padArpeggioThenFusedEvents, padChordEvents, padCompareUserArpeggioEvents } from '../music/pad';
 import { guideToneEvents } from '../music/guidetone';
 import {
   addFollowup,
@@ -556,7 +556,13 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
         const res = playEvents(events, question.tonicHz, 'epiano', { delay: 0.12 });
         if (settings.value.autoNext) advanceLater((res.end - audio().currentTime) * 1000 + 350);
       } else if (cmp) {
-        const { events } = padArpeggioThenFusedEvents(question.pad.voicingSemis);
+        const tier2ArpMiss = (question.pad.tier ?? 1) >= 2 && !asked.every((i) => correct[i]);
+        const { events } = tier2ArpMiss
+          ? padCompareUserArpeggioEvents(
+              question.pad.voicingSemis.map((v, i) => (answer[i] >= 0 ? nearest(answer[i], v) : v)),
+              question.pad.voicingSemis,
+            )
+          : padArpeggioThenFusedEvents(question.pad.voicingSemis);
         playEvents(events, question.tonicHz, 'epiano', { delay: 0.2 });
       }
     } else if (exercise === 'guidetone' && question.guidetone) {
@@ -683,11 +689,16 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     if (nextBass === null || nextFn === null || !question.pad) return;
     if ((question.pad.tier ?? 1) === 1) {
       void submitPad(question, nextBass, nextFn, [nextBass]);
-    } else {
-      r.current.tPhase1Submit = wall();
-      setPadStage('phase2');
-      setInputs([]);
     }
+  }
+
+  function confirmPadPhase1() {
+    const st = r.current;
+    if (!q?.pad || st.phase === 'feedback' || st.padStage !== 'phase1') return;
+    if (st.padBass === null || st.padFn === null) return;
+    st.tPhase1Submit = wall();
+    setPadStage('phase2');
+    setInputs([]);
   }
 
   function pickPadFunction(tag: string) {
@@ -787,7 +798,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
       playEvents(events, q.tonicHz, q.timbre, { delay, keep: !!c, sustainTimbre: 'pad' });
       return;
     }
-    if (!withContext && replayLockedBeforeAnswer(q)) return;
+    if (replayLockedBeforeAnswer(q)) return;
     if (withContext) st.contextReplays++;
     else st.replays++;
     play(q, withContext);
@@ -934,15 +945,20 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     playEvents(events, q.tonicHz, 'epiano', { delay: 0.05 });
   }
 
-  function auditionPad(which: 'arpeggio_fused' | 'pad_only') {
+  function auditionPad(which: 'arpeggio_fused' | 'pad_only' | 'compare_user') {
     const st = r.current;
     if (!q?.pad || st.phase !== 'feedback') return;
     cancelAdvance();
     st.probes++;
     const { events } =
-      which === 'arpeggio_fused'
-        ? padArpeggioThenFusedEvents(q.pad.voicingSemis)
-        : padChordEvents(q.pad.voicingSemis, 1.8);
+      which === 'compare_user'
+        ? padCompareUserArpeggioEvents(
+            q.pad.voicingSemis.map((v, i) => (st.answer[i] >= 0 ? nearest(st.answer[i], v) : v)),
+            q.pad.voicingSemis,
+          )
+        : which === 'arpeggio_fused'
+          ? padArpeggioThenFusedEvents(q.pad.voicingSemis)
+          : padChordEvents(q.pad.voicingSemis, 1.8);
     playEvents(events, q.tonicHz, 'epiano', { delay: 0.05 });
   }
 
@@ -979,6 +995,9 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
     else if (e.code === 'Backspace') undo();
     else if (e.code === 'Enter') {
       if (r.current.phase === 'ready' || r.current.phase === 'feedback') next();
+      else if (q?.exercise === 'pad' && r.current.padStage === 'phase1' && r.current.padBass !== null && r.current.padFn !== null) {
+        confirmPadPhase1();
+      }
     } else return;
     e.preventDefault();
   };
@@ -1108,6 +1127,11 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
             </span>
           )}
           {q.grammarStage > 0 && <span class="badge accent">문법 S{q.grammarStage}</span>}
+          {q.guidetone && (
+            <span class="badge accent">
+              {q.guidetone.guideVoiceIndex === 2 ? '추적: 알토 (위 내성)' : '추적: 테너 (아래 내성)'}
+            </span>
+          )}
           {q.adaptiveIoi && <span class="badge">간격 {ioiMs}ms</span>}
           {locked && <span class="badge lock">잔향 고정 중…</span>}
         </div>
@@ -1230,15 +1254,22 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
             </div>
 
             {padStage === 'phase1' && !result ? (
-              <div class="voice-row active" style={{ maxWidth: '340px' }}>
-                <div class="voice-label">
-                  <b>최저음(베이스)</b>
-                  <span>아래 건반에서 선택</span>
+              <>
+                <div class="voice-row active" style={{ maxWidth: '340px' }}>
+                  <div class="voice-label">
+                    <b>최저음(베이스)</b>
+                    <span>아래 건반에서 선택</span>
+                  </div>
+                  <div class={`slot ${padBass !== null ? 'filled' : 'cur'}`}>
+                    {padBass !== null ? name(padBass) : '?'}
+                  </div>
                 </div>
-                <div class={`slot ${padBass !== null ? 'filled' : 'cur'}`}>
-                  {padBass !== null ? name(padBass) : '?'}
-                </div>
-              </div>
+                {(q.pad.tier ?? 1) >= 2 && padBass !== null && padFn !== null && (
+                  <button class="primary" onClick={confirmPadPhase1}>
+                    1단계 확정 → 4음 분해 시작 (재청취 잠김)
+                  </button>
+                )}
+              </>
             ) : (
               <div class="chord-track">
                 {(['베이스', '내성 1', '내성 2', '최고음'] as const).map((lbl, i) => {
@@ -1290,6 +1321,9 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
             </div>
             {result && (
               <div class="row">
+                {(q.pad.tier ?? 1) >= 2 && askedResult && !askedResult.every(Boolean) && (
+                  <button onClick={() => auditionPad('compare_user')}>내 펼침 → 정답 비교</button>
+                )}
                 <button onClick={() => auditionPad('arpeggio_fused')}>펼침 → 패드 듣기</button>
                 <button onClick={() => auditionPad('pad_only')}>패드만 듣기</button>
               </div>
@@ -1311,10 +1345,10 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
                   ? `모두 정답! (${q.guidetone.progressionTag})`
                   : `${askedResult.filter(Boolean).length} / ${askedResult.length} 정답 · 진행: ${q.guidetone.progressionTag}`
                 : hearing
-                  ? '외성 너머로 반음·온음씩 미끄러지는 내성 한 줄을 추적하세요…'
+                  ? `${q.guidetone.guideVoiceIndex === 2 ? '알토(위 내성 · 3번째 성부)' : '테너(아래 내성 · 2번째 성부)'}가 미끄러지는 선율을 추적하세요…`
                   : locked
                     ? '잔향 고정 중…'
-                    : '패드 내부의 가이드톤 선율을 순서대로 입력하세요'}
+                    : `${q.guidetone.guideVoiceIndex === 2 ? '알토(위 내성)' : '테너(아래 내성)'} 가이드톤 선율을 순서대로 입력하세요`}
             </div>
             {result && (
               <div class="row">
@@ -1368,7 +1402,7 @@ export function Trainer({ exercise }: { exercise: Exercise }) {
                   ? '재청취 잠김'
                   : '다시 듣기'}
             </button>
-            <button onClick={() => replay(true)} disabled={phase !== 'feedback' && exercise === 'pad' && padStage === 'phase2'}>
+            <button onClick={() => replay(true)} disabled={replayLockedBeforeAnswer(q)}>
               맥락부터
             </button>
             {phase !== 'feedback' && (

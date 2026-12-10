@@ -4,7 +4,14 @@ import { bayesianKeyCheck } from './keyfinder';
 import { generateMelody } from './melody';
 import { evaluateSequenceMelody, generateGrammarMelody, pickParityPair, resolveParityPartner } from './grammar';
 import { generatePoly2, poly2Events } from './poly2';
-import { PAD_CHORDS, generatePadQuestion, padArpeggioThenFusedEvents, padChordEvents } from './pad';
+import {
+  PAD_CHORDS,
+  generatePadQuestion,
+  obeysLowIntervalLimit,
+  padArpeggioThenFusedEvents,
+  padChordEvents,
+  padCompareUserArpeggioEvents,
+} from './pad';
 import { generateGuideToneQuestion, guideToneEvents } from './guidetone';
 
 describe('Bayesian 24-key normalized log-likelihood evaluator', () => {
@@ -125,12 +132,14 @@ describe('3-stage chromatic operator grammar & parity pairs', () => {
 });
 
 describe('Module 3 (poly2), Module 4 (pad), and Module 5 (guidetone)', () => {
-  it('poly2 maintains strict register separation, low_first ordering, and stage-appropriate timbres', () => {
+  it('poly2 maintains strict register separation, genuine duple 2:1 beat grids (never 3:2), and broad procedural variety', () => {
     for (const mode of ['major', 'minor'] as const) {
+      const seenPatterns = new Set<string>();
       for (const stage of [1, 2] as const) {
         for (const length of [2, 3] as const) {
-          for (let i = 0; i < 25; i++) {
+          for (let i = 0; i < 40; i++) {
             const g = generatePoly2({ mode, stage, length });
+            seenPatterns.add(`${g.payload.lowerVoice.join(',')}|${g.payload.upperVoice.join(',')}`);
             expect(g.payload.inputOrder).toBe('low_first');
             expect(g.payload.lowerTimbre).toBe('epiano');
             expect(g.payload.upperTimbre).toBe(stage === 1 ? 'flute' : 'epiano');
@@ -140,32 +149,53 @@ describe('Module 3 (poly2), Module 4 (pad), and Module 5 (guidetone)', () => {
             const low = poly2Events(g.payload, g.beatDur, 'lower');
             const up = poly2Events(g.payload, g.beatDur, 'upper');
             expect(both.events).toHaveLength(low.events.length + up.events.length);
+
+            // Verify duple beat alignment: every beat must be an exact multiple of 0.5 (never 1.5 vs 1.0 3:2 cross-rhythm!)
+            for (const b of [...(g.payload.lowerBeats ?? []), ...(g.payload.upperBeats ?? [])]) {
+              expect(Number.isInteger(b * 2)).toBe(true);
+            }
+            if (g.payload.subdivision === '2:1') {
+              const lowLast = g.payload.lowerBeats![g.payload.lowerBeats!.length - 1];
+              const upLast = g.payload.upperBeats![g.payload.upperBeats!.length - 1];
+              expect(lowLast).toBe(upLast); // synchronous cadential arrival on downbeat 1
+            }
           }
         }
       }
+      expect(seenPatterns.size).toBeGreaterThan(25);
     }
   });
 
-  it('pad voicings are strictly ascending with 4 distinct pitch classes and valid string_pad events', () => {
+  it('pad voicings obey Low Interval Limit, break 1:1 bass-to-chord bijection via inversions, and build comparison events', () => {
     for (const mode of ['major', 'minor'] as const) {
+      const diatonicByBass = new Map<number, Set<string>>();
       for (const chord of PAD_CHORDS[mode]) {
         for (const v of chord.voicings) {
           expect(v).toHaveLength(4);
-          expect(v[0]).toBeLessThan(v[1]);
-          expect(v[1]).toBeLessThan(v[2]);
-          expect(v[2]).toBeLessThan(v[3]);
-          expect(new Set(v.map(pc)).size).toBe(4);
-          expect(v[0]).toBeLessThan(0);
+          expect(obeysLowIntervalLimit(v)).toBe(true);
+          if (!chord.secondary) {
+            const b = pc(v[0]);
+            if (!diatonicByBass.has(b)) diatonicByBass.set(b, new Set());
+            diatonicByBass.get(b)!.add(chord.tag);
+          }
         }
       }
+      // At least 3 bass degrees in pure diatonic mode must map to >= 2 distinct chords (no 1:1 bass shortcut!)
+      const overlappingBasses = [...diatonicByBass.values()].filter((tags) => tags.size >= 2);
+      expect(overlappingBasses.length).toBeGreaterThanOrEqual(3);
+
       const q1 = generatePadQuestion({ mode, tier: 1, includeSecondary: false });
       expect(q1.functionChoices).toHaveLength(6);
-      const q2 = generatePadQuestion({ mode, tier: 2, includeSecondary: true });
-      expect(q2.functionChoices.length).toBeGreaterThan(6);
-      expect(q2.payload.responsePhases.bassDegree).toBe(pc(q2.payload.voicingSemis[0]));
-      expect(q2.payload.responsePhases.arpeggioDegrees).toEqual(q2.payload.voicingSemis.map(pc));
-      expect(padChordEvents(q2.payload.voicingSemis).events.every((e) => e.envelope === 'string_pad')).toBe(true);
-      expect(padArpeggioThenFusedEvents(q2.payload.voicingSemis).events).toHaveLength(8);
+      for (let k = 0; k < 30; k++) {
+        const q2 = generatePadQuestion({ mode, tier: 2, includeSecondary: true });
+        expect(q2.functionChoices.length).toBeGreaterThan(6);
+        expect(obeysLowIntervalLimit(q2.payload.voicingSemis)).toBe(true);
+        expect(q2.payload.responsePhases.bassDegree).toBe(pc(q2.payload.voicingSemis[0]));
+        expect(q2.payload.responsePhases.arpeggioDegrees).toEqual(q2.payload.voicingSemis.map(pc));
+        expect(padChordEvents(q2.payload.voicingSemis).events.every((e) => e.envelope === 'string_pad')).toBe(true);
+        expect(padArpeggioThenFusedEvents(q2.payload.voicingSemis).events).toHaveLength(8);
+        expect(padCompareUserArpeggioEvents([0, 4, 7, 11], q2.payload.voicingSemis).events).toHaveLength(12);
+      }
     }
   });
 
