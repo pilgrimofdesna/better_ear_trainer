@@ -1,4 +1,4 @@
-import { VOICES, type TimbreId } from './timbres';
+import { VOICES, stringPad, type TimbreId } from './timbres';
 import type { NoteEvent } from '../music/context';
 import { freqOf } from '../music/theory';
 import { settings } from '../settings';
@@ -7,6 +7,9 @@ let ctx: AudioContext | null = null;
 let master: GainNode;
 let dry: GainNode;
 let live: GainNode | null = null; // current phrase bus, so "stop" can cut it
+let keepAliveNode: { osc: OscillatorNode; gain: GainNode } | null = null;
+
+export const KEEP_ALIVE_GAIN = 0.0001;
 
 function impulse(c: BaseAudioContext, seconds: number) {
   const len = Math.floor(c.sampleRate * seconds);
@@ -66,6 +69,40 @@ export function audio(): AudioContext {
   }
   if (ctx.state === 'suspended') void ctx.resume();
   return ctx;
+}
+
+/**
+ * Maintain a near-silent (0.0001 gain) sub-audible keep-alive node while a training session
+ * is active in the foreground so Android WebView / Bluetooth audio drivers do not suspend the
+ * hardware sink and jump `outputLatency` to 400ms+ after a few seconds of thinking.
+ */
+export function setKeepAlive(active: boolean) {
+  if (!active) {
+    if (keepAliveNode) {
+      try {
+        keepAliveNode.osc.stop();
+      } catch {
+        /* already stopped */
+      }
+      keepAliveNode.gain.disconnect();
+      keepAliveNode = null;
+    }
+    return;
+  }
+  const c = audio();
+  if (keepAliveNode || typeof c.createOscillator !== 'function') return;
+  const osc = c.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.value = 18; // sub-audible, zero harmonic aliasing
+  const gain = c.createGain();
+  gain.gain.value = KEEP_ALIVE_GAIN;
+  osc.connect(gain).connect(c.destination);
+  osc.start();
+  keepAliveNode = { osc, gain };
+}
+
+export function isKeepAliveActive(): boolean {
+  return keepAliveNode !== null;
 }
 
 export function setVolume(v: number) {
@@ -188,13 +225,18 @@ export function playEvents(
   const lead = Math.max(MIN_LEAD, (c.baseLatency || 0) + (c.outputLatency || 0) + 0.02);
   // Bluetooth earbuds may let the stream sleep after a few seconds of silence and clip the
   // start when it wakes, so after a pause a new phrase starts a little later.
-  // (A running drone keeps the stream awake.)
-  const wake = !opts.keep && !drone && lastSoundEnd && Date.now() - lastSoundEnd > 5000 ? 0.25 : 0;
+  // (A running drone or keep-alive node keeps the stream awake.)
+  const wake = !opts.keep && !drone && !keepAliveNode && lastSoundEnd && Date.now() - lastSoundEnd > 5000 ? 0.25 : 0;
   const start = c.currentTime + Math.max(opts.delay ?? 0.08, lead) + wake;
   let end = start;
   for (const e of events) {
-    const voice = e.sustain && opts.sustainTimbre ? opts.sustainTimbre : timbre;
-    VOICES[voice]({ ctx: c, out: live, freq: freqOf(tonicHz, e.semi), t: start + e.t, dur: e.dur, vel: e.vel });
+    const args = { ctx: c, out: live, freq: freqOf(tonicHz, e.semi), t: start + e.t, dur: e.dur, vel: e.vel };
+    if (e.envelope === 'string_pad') {
+      stringPad(args);
+    } else {
+      const voice = e.timbre ?? (e.sustain && opts.sustainTimbre ? opts.sustainTimbre : timbre);
+      VOICES[voice](args);
+    }
     end = Math.max(end, start + e.t + e.dur);
   }
   lastSoundEnd = Math.max(lastSoundEnd, Date.now() + (end - c.currentTime) * 1000);

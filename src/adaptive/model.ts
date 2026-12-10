@@ -7,6 +7,7 @@
 // BB|BB, so the stats classify trials by the trial that actually came before them.
 import type { Selection, SessionRec, TrialRec } from '../data/db';
 import { type Mode, pc } from '../music/theory';
+import { EmaConfusionMatrix } from './confusion';
 
 export interface Slot {
   selection: Selection;
@@ -36,16 +37,23 @@ export class BlockSchedule {
 export const scored = (t: Pick<TrialRec, 'hinted' | 'unasked'>, i: number) => !t.hinted?.includes(i) && !t.unasked?.includes(i);
 
 /** Indices of the notes the user answered, in input order (tInputs follows this order). */
-export const askedNotes = (t: Pick<TrialRec, 'target' | 'unasked'>) => t.target.map((_, i) => i).filter((i) => !t.unasked?.includes(i));
+export const askedNotes = (t: Pick<TrialRec, 'target' | 'unasked' | 'askedOrder'>) =>
+  t.askedOrder ? t.askedOrder.filter((i) => !t.unasked?.includes(i)) : t.target.map((_, i) => i).filter((i) => !t.unasked?.includes(i));
 
 /**
  * Scored outcomes of a trial: the trial itself for single notes, each scored note for
- * dictation. An answer given after the hint button (`aided`) is never a clean hit.
+ * multi-note exercises (dictation, poly2, pad, guidetone). For pad Tier 1 (where only bass +
+ * function tag were asked), `pad.answered.functionCorrect` is also included as a scored unit.
+ * An answer given after the hint button (`aided`) is never a clean hit.
  */
 export const units = (t: TrialRec): boolean[] => {
   const clean = !t.aided;
   if (t.exercise === 'single') return scored(t, 0) ? [t.allCorrect && clean] : [];
-  return t.correct.filter((_, i) => scored(t, i)).map((c) => c && clean);
+  const noteUnits = t.correct.filter((_, i) => scored(t, i)).map((c) => c && clean);
+  if (t.exercise === 'pad' && t.pad?.answered) {
+    return [...noteUnits, t.pad.answered.functionCorrect && clean];
+  }
+  return noteUnits;
 };
 
 /** Every scored answer right (a mistyped hint note doesn't count). */
@@ -122,20 +130,37 @@ export function singlePatterns(t: SingleFields): string[] {
   return [`deg:${m}:${p}`, `reg:${m}:${p}@${t.registerOctave}`, `tim:${m}:${p}@${t.timbre}`, `ctx:${m}:${p}@${ctx}`];
 }
 
-/** Dictation keys: degree, two-note move, and degree at a position. */
+export const fmtSignedSemi = (d: number) => (d >= 0 ? `+${d}` : `${d}`);
+
+/** Dictation keys: degree, two-note pitch-class move, signed semitone move, and degree at a position. */
 export function dictationPatterns(target: number[], mode: Mode): string[] {
   const m = modeTag(mode);
   const keys = new Set<string>();
   target.forEach((s, i) => {
     keys.add(`deg:${m}:${pc(s)}`);
     keys.add(`pos:${m}:${pc(s)}@${i}`);
-    if (i > 0) keys.add(`int:${m}:${pc(target[i - 1])}>${pc(s)}`);
+    if (i > 0) {
+      const a = pc(target[i - 1]);
+      const b = pc(s);
+      const delta = s - target[i - 1];
+      keys.add(`int:${m}:${a}>${b}`);
+      keys.add(`sInt:${m}:${a}>${b}@${fmtSignedSemi(delta)}`);
+    }
   });
   return [...keys];
 }
 
 /** Pattern keys a trial exercises, recomputed from its fields (see the key list above). */
-export const trialPatterns = (t: TrialRec) => (t.exercise === 'dictation' ? dictationPatterns(t.target, t.mode) : singlePatterns(t));
+export const trialPatterns = (t: TrialRec): string[] => {
+  if (t.exercise === 'single') return singlePatterns(t);
+  if (t.exercise === 'pad' && t.pad) {
+    const m = modeTag(t.mode);
+    const keys = new Set<string>([`fn:${m}:${t.pad.chordFunctionTag}`, `bass:${m}:${t.pad.responsePhases.bassDegree}`]);
+    t.target.forEach((s, i) => scored(t, i) && keys.add(`deg:${m}:${pc(s)}`));
+    return [...keys];
+  }
+  return dictationPatterns(t.target, t.mode);
+};
 
 /** Indices of the scored notes that belong to a pattern key (an interval's two notes). */
 export function patternNotes(t: TrialRec, key: string): number[] {
@@ -145,6 +170,9 @@ export function patternNotes(t: TrialRec, key: string): number[] {
   const notes = new Set<number>();
   const pcs = t.target.map(pc);
   if (kind === 'deg') pcs.forEach((p, i) => p === +body && notes.add(i));
+  if (kind === 'bass' && pcs.length) {
+    if (pcs[0] === +body) notes.add(0);
+  }
   if (kind === 'pos') {
     const [p, i] = body.split('@').map(Number);
     if (pcs[i] === p) notes.add(i);
@@ -152,6 +180,14 @@ export function patternNotes(t: TrialRec, key: string): number[] {
   if (kind === 'int') {
     const [a, b] = body.split('>').map(Number);
     for (let i = 1; i < pcs.length; i++) if (pcs[i - 1] === a && pcs[i] === b) notes.add(i - 1).add(i);
+  }
+  if (kind === 'sInt') {
+    const [pairPart, deltaPart] = body.split('@');
+    const [a, b] = pairPart.split('>').map(Number);
+    const wantDelta = Number(deltaPart);
+    for (let i = 1; i < t.target.length; i++) {
+      if (pcs[i - 1] === a && pcs[i] === b && t.target[i] - t.target[i - 1] === wantDelta) notes.add(i - 1).add(i);
+    }
   }
   return [...notes].filter((i) => scored(t, i)).sort((a, b) => a - b);
 }
@@ -173,15 +209,38 @@ export function outcomes(t: TrialRec, slowMs: number): Outcome[] {
   }
   const m = modeTag(t.mode);
   const out: Outcome[] = [];
+  if (t.exercise === 'pad' && t.pad) {
+    const ans = t.pad.answered;
+    if (ans) {
+      out.push({ key: `fn:${m}:${t.pad.chordFunctionTag}`, err: ans.functionCorrect ? soft : 1 });
+      out.push({ key: `bass:${m}:${t.pad.responsePhases.bassDegree}`, err: ans.bassCorrect ? soft : 1 });
+    }
+    t.target.forEach((s, i) => {
+      if (scored(t, i)) out.push({ key: `deg:${m}:${pc(s)}`, err: t.correct[i] ? soft : 1 });
+    });
+    return out;
+  }
+  // Note: t.correct[i] measures pure pitch-class degree accuracy (even when octaveMode is on),
+  // so an octave-only miss never penalises deg:*, pos:*, int:*, or sInt:* weakness weights.
   t.target.forEach((s, i) => {
     const p = pc(s);
     if (scored(t, i)) {
       const err = t.correct[i] ? soft : 1;
       out.push({ key: `deg:${m}:${p}`, err }, { key: `pos:${m}:${p}@${i}`, err });
     }
-    if (i > 0) {
+    if (i > 0 && t.exercise !== 'poly2') {
       const notes = [i - 1, i].filter((j) => scored(t, j));
-      if (notes.length) out.push({ key: `int:${m}:${pc(t.target[i - 1])}>${p}`, err: notes.every((j) => t.correct[j]) ? soft : 1 });
+      if (notes.length) {
+        const a = pc(t.target[i - 1]);
+        const delta = s - t.target[i - 1];
+        const err = notes.every((j) => t.correct[j]) ? soft : 1;
+        out.push({ key: `int:${m}:${a}>${p}`, err });
+        // Track signed-octave interval separately in the model when octaveMode or >tritone leaps occur
+        // (TrialRec.patterns always logs sInt:* on every dictation trial).
+        if (t.octaveMode || Math.abs(delta) > 6) {
+          out.push({ key: `sInt:${m}:${a}>${p}@${fmtSignedSemi(delta)}`, err });
+        }
+      }
     }
   });
   return out;
@@ -231,6 +290,8 @@ export class WeaknessModel {
   private rts: number[] = [];
   // conf.get('M:6').get(8): how often (recency-weighted) major ♯4 was answered as ♭6
   private conf = new Map<string, Map<number, number>>();
+  // Exponentially decayed 12x12 confusion matrix & transition tensor (gamma = 0.95)
+  readonly ema = new EmaConfusionMatrix();
 
   constructor(
     history: TrialRec[] = [],
@@ -263,15 +324,23 @@ export class WeaknessModel {
       s.ok = s.ok * this.recency + 1 - o.err;
       this.stats.set(o.key, s);
     }
-    // what each degree gets mistaken for
+    // what each degree gets mistaken for (pure pitch-class answer; octave misses do not count as degree confusions)
     const m = modeTag(t.mode);
     t.target.forEach((s, i) => {
       if (!scored(t, i)) return;
-      const key = `${m}:${pc(s)}`;
+      const targetPc = pc(s);
+      const ansPc = t.answer[i];
+      const key = `${m}:${targetPc}`;
       let row = this.conf.get(key);
       if (!row) this.conf.set(key, (row = new Map()));
       for (const [a, w] of row) row.set(a, w * this.recency);
-      if (!t.correct[i] && t.answer[i] >= 0) row.set(t.answer[i], (row.get(t.answer[i]) ?? 0) + 1);
+      if (!t.correct[i] && ansPc >= 0) row.set(ansPc, (row.get(ansPc) ?? 0) + 1);
+      if (ansPc >= 0 && ansPc < 12) {
+        this.ema.observeDegree(t.mode, targetPc, ansPc);
+        if (i > 0 && t.exercise !== 'poly2' && scored(t, i - 1)) {
+          this.ema.observeTransition(t.mode, pc(t.target[i - 1]), targetPc, ansPc);
+        }
+      }
     });
   }
 

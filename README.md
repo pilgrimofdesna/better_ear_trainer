@@ -34,10 +34,14 @@ npm run build
 |---|---|
 | `src/music/theory.ts` | 디그리, 스케일, 해결 선율 |
 | `src/music/context.ts` | 맥락 풀 (카덴스, 드론, 스케일, 아르페지오; 보이싱·음역·최상단 음 무작위) |
-| `src/music/melody.ts` | 전조를 피하는 멜로디 생성 + Krumhansl–Schmuckler 검증 |
-| `src/audio/` | Web Audio 합성 음색 6종, 재생 엔진 |
-| `src/session/question.ts` | 연속 기준음(±50센트), 랜덤/편향 문제 생성 (약점 → 같은 조에서 헷갈리는 짝) |
-| `src/adaptive/model.ts` | 4문제 블록(랜덤 2 + 편향 2), 장/단조별 약점 패턴 베타 모델, 혼동 짝, 난이도 조절, 틀린 음 다시 내기 |
-| `src/adaptive/stats.ts` | 랜덤 vs 약점 비교, 찍기 보정(오경보율, d′), 음별 숙련 단계, 딕테이션 오류 유형, 신뢰 구간 |
-| `src/data/db.ts` | IndexedDB 추가 전용 기록, gzip 보관, 백업과 기기 간 병합 |
-| `src/ui/` | 화면 (홈, 훈련, 통계, 설정, 밤하늘 배경) |
+| `src/music/keyfinder.ts` | Krumhansl–Schmuckler 상관 + Temperley 정규화 베이지안 24조 로그 우도 판정 |
+| `src/music/melody.ts` | 전조를 피하는 자유 선율 생성기 + 조성 선명도(`requireClearKey`) 제어 |
+| `src/music/grammar.ts` | 3단계 크로매틱 오퍼레이터 문법(다이아토닉 샌드위치·라인 클리셰·무앵커) + 패리티 최소 대조쌍 |
+| `src/music/poly2.ts` | 2성부 외성 대위(`poly2`: 파르티멘토 스키마, 이종/동일 음색, 저음 선점 입력) |
+| `src/music/pad.ts` | 4성부 현악 패드 화성 기능 청킹 & 내청 아르페지오 분해(`pad`) |
+| `src/music/guidetone.ts` | 연속 현악 패드 내 반음계 가이드톤 실핏줄 추적(`guidetone`) |
+| `src/audio/` | Web Audio 합성 음색 6종 + `string_pad` 4성부 엔벨로프, keep-alive, 재생 엔진 |
+| `src/session/question.ts` | 5종목 통합 문제 생성 (문맥 감쇠 6문항 블록, 선법 블록, 대조 쌍 직교화, 스펄링 부분 보고) |
+| `src/adaptive/` | 베타 약점 모델, `sInt:` 방향·크기 음정 패턴, EMA 12×12 볼츠만 샘플러, 3-Up 1-Down 속도 계단법, 통계 |
+| `src/data/db.ts` | IndexedDB `schema: 3` 추가 전용 기록(v2 하위 호환), gzip 보관, 백업 병합 |
+| `src/ui/` | 화면 (5종목 홈, 훈련, 통계, 설정, 밤하늘 배경) |

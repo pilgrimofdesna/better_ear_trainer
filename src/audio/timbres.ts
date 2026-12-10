@@ -216,6 +216,41 @@ function pad(a: VoiceArgs) {
   sub.stop(t + dur + 1.5);
 }
 
+/**
+ * Orchestral string-ensemble pad envelope for 4-voice harmonic fusion (`pad` and `guidetone`):
+ * 180ms soft bow attack, full sustain hold (`dur`, typically 1800ms), 400ms smooth release.
+ */
+export function stringPad(a: VoiceArgs) {
+  const { ctx, out, freq, t, dur, vel } = a;
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = Math.min(2800, Math.max(800, freq * 4.5));
+  lp.Q.value = 0.5;
+  const g = ctx.createGain();
+  const singleVoice = freq < 200;
+  const peak = 0.105 * vel * loudness(freq) * (singleVoice ? 1.65 : 1);
+  const holdUntil = t + Math.max(dur, 0.22);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.18);
+  g.gain.setValueAtTime(peak, holdUntil);
+  // tau = 0.10s -> ~98% decayed (-35 dB) at +400ms
+  g.gain.setTargetAtTime(0, holdUntil, 0.1);
+  lp.connect(g).connect(out);
+  for (const cents of singleVoice ? [0] : [-7, 0, 7]) {
+    const o = osc(ctx, 'sawtooth', freq);
+    o.detune.value = cents;
+    o.connect(lp);
+    o.start(t);
+    o.stop(holdUntil + 0.75);
+  }
+  const body = osc(ctx, 'triangle', freq);
+  const bg = ctx.createGain();
+  bg.gain.value = 0.55;
+  body.connect(bg).connect(lp);
+  body.start(t);
+  body.stop(holdUntil + 0.75);
+}
+
 let noiseBuf: AudioBuffer | null = null;
 function flute(a: VoiceArgs) {
   const { ctx, out, freq, t, dur, vel } = a;

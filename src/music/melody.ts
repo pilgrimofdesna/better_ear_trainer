@@ -7,7 +7,7 @@
 // tonic-chord tones, and a chromatic note with no stepwise resolution in the pool leans up
 // a semitone or moves to the nearest scale tone the pool has.
 import { type Mode, SCALES, TONIC_TRIAD, pc, inScale, pick } from './theory';
-import { keyCheck } from './keyfinder';
+import { bayesianKeyCheck, keyCheck } from './keyfinder';
 
 export interface MelodyOptions {
   mode: Mode;
@@ -25,6 +25,12 @@ export interface MelodyOptions {
   chromaticShare?: number;
   /** 0 = mostly stepwise (the old behaviour), 1 = leaps as likely as steps. */
   leapBias?: number;
+  /**
+   * When true, even short lines (length 2–3) must pass the melody-only key clarity gate
+   * (`aloneRank <= maxAloneRank`, default 3 = top 4 keys), unless the custom pool cannot satisfy it.
+   */
+  requireClearKey?: boolean;
+  maxAloneRank?: number;
 }
 
 export interface Melody {
@@ -32,9 +38,11 @@ export interface Melody {
   attempts: number;
   keyRank: number; // melody-only K-S rank of the intended key (0 = first)
   keyMargin: number; // combined context+melody margin
+  bayesianRank?: number; // 1-based normalized Bayesian rank (1..24)
+  logLikelihoodMargin?: number; // pure melody Bayesian log-likelihood margin (nats)
 }
 
-type Opts = Required<Omit<MelodyOptions, 'chromaticShare'>>;
+type Opts = Required<Omit<MelodyOptions, 'chromaticShare' | 'requireClearKey' | 'maxAloneRank'>>;
 
 const weightOf = (interval: number, leap = 0) => {
   const a = Math.abs(interval);
@@ -226,29 +234,46 @@ export function generateMelody(opts: MelodyOptions, maxAttempts = 400): Melody {
   let best: Melody | null = null; // best line containing `want`
   let pass: Melody | null = null; // best line of any kind that passes the key check
   let backup: Melody | null = null; // best line of any kind
+  const maxAlone = opts.maxAloneRank ?? 3;
+  const decorate = (m: Melody): Melody => {
+    const b = bayesianKeyCheck(m.semis, 0, o.mode);
+    return { ...m, bayesianRank: b.rank, logLikelihoodMargin: b.margin };
+  };
   for (let a = 1; a <= maxAttempts; a++) {
     const seq = attempt(o, plan);
     if (!seq) continue;
     const k = keyStats(seq, o.mode);
-    const cand = { semis: seq, attempts: a, keyRank: k.aloneRank, keyMargin: k.margin };
+    const cand: Melody = { semis: seq, attempts: a, keyRank: k.aloneRank, keyMargin: k.margin };
     const strict = o.length >= 4 ? k.aloneRank <= 2 : true;
+    const clearOk = !opts.requireClearKey || k.aloneRank <= maxAlone;
+    const hasAnyChromatic = !withChromatic || seq.some((s) => !inScale(s, o.mode));
     const has = want === null || seq.some((s) => pc(s) === want);
-    // the key check needs a few notes to mean anything; short lines lean on the context
-    const passes = o.length <= SHORT || (k.combinedRank === 0 && k.margin > 0.02 && strict);
-    if (has && passes) return cand;
+    // the key check needs a few notes to mean anything; short lines lean on the context unless requireClearKey is set
+    const passes =
+      clearOk &&
+      hasAnyChromatic &&
+      (o.length <= SHORT ? !opts.requireClearKey || k.combinedRank === 0 : k.combinedRank === 0 && k.margin > 0.02 && strict);
+    if (has && passes) return decorate(cand);
     if (passes && (!pass || cand.keyMargin > pass.keyMargin)) pass = cand;
-    if (has && (!best || cand.keyMargin > best.keyMargin)) best = cand;
-    if (!backup || cand.keyMargin > backup.keyMargin) backup = cand;
+    if (
+      has &&
+      (!best ||
+        (opts.requireClearKey
+          ? cand.keyRank < best.keyRank || (cand.keyRank === best.keyRank && cand.keyMargin > best.keyMargin)
+          : cand.keyMargin > best.keyMargin))
+    )
+      best = cand;
+    if (hasAnyChromatic && (!backup || cand.keyMargin > backup.keyMargin)) backup = cand;
   }
   // With the whole scale in the pool the chromatic degree is only a colour: keep the key
   // clear rather than force it. A sparse custom pool may have no other way to ask it.
   const fullScale = SCALES[o.mode].every((p) => o.pool.includes(p));
   const found = (fullScale ? pass : null) ?? best ?? pass ?? backup;
-  if (found) return found;
+  if (found) return decorate(found);
   // nothing obeyed the rules: a free walk over pool tones can always finish (it may repeat)
   const seq = attempt(o, makePlan(o, true)) ?? new Array(o.length).fill(plan.ends[0]);
   const k = keyStats(seq, o.mode);
-  return { semis: seq, attempts: maxAttempts, keyRank: k.aloneRank, keyMargin: k.margin };
+  return decorate({ semis: seq, attempts: maxAttempts, keyRank: k.aloneRank, keyMargin: k.margin });
 }
 
 /** Generate `n` candidates and keep the one with the highest score (used for biased questions). */

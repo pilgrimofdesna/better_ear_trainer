@@ -3,7 +3,8 @@
 // accuracy spread across tonic height / register / timbre. Notes whose answer was shown
 // as a hint are never scored.
 import type { Selection, TrialRec } from '../data/db';
-import { type Mode, pc } from '../music/theory';
+import { type Mode, SCALES, pc } from '../music/theory';
+import { keyStats } from '../music/melody';
 import { WeaknessModel, noteLatencies, patternNotes, scored, trialOk, trialPatterns, units } from './model';
 
 export interface Rate {
@@ -295,8 +296,41 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     drone: group((t) => (t.drone ? '드론 있음' : '드론 없음')),
     mode: group((t) => (t.mode === 'major' ? '장조' : '단조')),
     octaveMode: group((t) => (t.octaveMode ? '옥타브까지 답함' : '음 이름만')),
-    answerMode: group((t) => (t.unasked?.length ? '마지막 음만' : '모든 음')),
+    answerMode: group((t) =>
+      t.reportMode === 'single_index'
+        ? '부분 보고 (사후 1음)'
+        : t.reportMode === 'reverse'
+          ? '역순 보고 (끝음부터)'
+          : t.unasked?.length
+            ? '마지막 음만'
+            : '모든 음',
+    ),
     gap: group((t) => (t.noteGap === 'rest' ? '음 사이 쉼' : t.noteGap === 'tonic' ? '음 사이 으뜸음' : t.noteGap === 'pause' ? '음 사이 긴 쉼 (2.5초)' : '붙여서')),
+    keyClarity: group(
+      (t) => {
+        const rank = t.melodyKeyRank ?? (t.exercise === 'dictation' && t.target.length >= 2 ? keyStats(t.target, t.mode).aloneRank : 0);
+        return rank <= 3 ? '조성 선명 (1–4위)' : '전조 저항 (5위 이하)';
+      },
+      (t) => {
+        const rank = t.melodyKeyRank ?? (t.exercise === 'dictation' && t.target.length >= 2 ? keyStats(t.target, t.mode).aloneRank : 0);
+        return rank <= 3 ? 0 : 1;
+      },
+    ),
+    contextDecay: group(
+      (t) => (!t.contextPlayed || (t.contextBlockPos ?? 0) > 0 ? '무맥락 유지 (블록 내부)' : '맥락 직후 (블록 첫 문제)'),
+      (t) => (!t.contextPlayed || (t.contextBlockPos ?? 0) > 0 ? 1 : 0),
+    ),
+    grammarStage: group(
+      (t) =>
+        t.grammarStage === 1
+          ? 'Stage 1 (샌드위치)'
+          : t.grammarStage === 2
+            ? 'Stage 2 (라인 클리셰)'
+            : t.grammarStage === 3
+              ? 'Stage 3 (무앵커)'
+              : '자유 생성',
+      (t) => t.grammarStage ?? 0,
+    ),
   };
 
   // ---- speed: heard at once vs worked out ----
@@ -346,6 +380,102 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     t.target.forEach((_, j) => j > 0 && scored(t, j) && t.correct[j] && add(octave, [t.octaveOk![j]]));
   });
 
+  // ---- v0.11 onset reaction time (first input - first target onset) ----
+  const onsetCorrect: number[] = [];
+  const onsetWrong: number[] = [];
+  all.forEach((t, i) => {
+    if (!use(i)) return;
+    const onset = t.rtOnsetMs ?? (t.tInputs?.length && t.tAudioStart ? t.tInputs[0] - t.tAudioStart : NaN);
+    if (Number.isFinite(onset) && onset >= 0 && (t.tPlays ? t.tPlays.length === 1 : t.replays + t.contextReplays === 0)) {
+      (trialOk(t) ? onsetCorrect : onsetWrong).push(onset);
+    }
+  });
+
+  // ---- v0.11 Bayesian tonicization drift check on dictation errors ----
+  // Checks how often a wrong note after a right first note fits a shifted major scale (e.g. +5 F major, +1 Db major)
+  const drift = { eligible: 0, matched: 0, subdominant5: 0, neapolitan1: 0 };
+  const majorSet = new Set(SCALES.major);
+  all.forEach((t, i) => {
+    if (!use(i) || t.exercise !== 'dictation' || t.target.length < 2) return;
+    if (!scored(t, 0) || !scored(t, 1) || !t.correct[0] || t.correct[1]) return;
+    drift.eligible++;
+    const p0 = pc(t.target[0]);
+    const p1 = pc(t.target[1]);
+    const a1 = t.answer[1];
+    let hitAny = false;
+    for (let delta = 1; delta < 12; delta++) {
+      const s0 = pc(p0 - delta);
+      const s1 = pc(p1 - delta);
+      if (majorSet.has(s0) && majorSet.has(s1) && a1 === s1) {
+        hitAny = true;
+        if (delta === 5) drift.subdominant5++;
+        if (delta === 1) drift.neapolitan1++;
+      }
+    }
+    if (hitAny) drift.matched++;
+  });
+
+  // ---- v0.11 poly2 breakdown (lower vs upper voice, motion type, stage) ----
+  const poly2Stats = {
+    lower: rate(),
+    upper: rate(),
+    byMotion: group((t) =>
+      t.poly2?.motionType === 'contrary'
+        ? '반진행 (Contrary)'
+        : t.poly2?.motionType === 'oblique'
+          ? '사선진행 (Oblique)'
+          : '3·6도 병진행 (Parallel)',
+    ),
+    byStage: group(
+      (t) => (t.poly2?.stage === 2 ? '2단계 (동일 음색)' : '1단계 (이종 음색)'),
+      (t) => t.poly2?.stage ?? 1,
+    ),
+  };
+  all.forEach((t, i) => {
+    if (!use(i) || t.exercise !== 'poly2' || !t.poly2) return;
+    const lowLen = t.poly2.lowerVoice.length;
+    const clean = !t.aided;
+    add(
+      poly2Stats.lower,
+      t.correct.slice(0, lowLen).map((c) => c && clean),
+    );
+    add(
+      poly2Stats.upper,
+      t.correct.slice(lowLen).map((c) => c && clean),
+    );
+  });
+
+  // ---- v0.11 pad breakdown (bass sniping, chord function chunk, 4-note extractive arpeggio) ----
+  const padByChordMap = new Map<string, Rate>();
+  const padStats = {
+    bass: rate(),
+    func: rate(),
+    arpeggio: rate(),
+    byChord: [] as { k: string; r: Rate }[],
+  };
+  all.forEach((t, i) => {
+    if (!use(i) || t.exercise !== 'pad' || !t.pad) return;
+    const clean = !t.aided;
+    const ans = t.pad.answered;
+    if (ans) {
+      add(padStats.bass, [ans.bassCorrect && clean]);
+      add(padStats.func, [ans.functionCorrect && clean]);
+      if ((t.pad.tier ?? 1) >= 2 && ans.arpeggioCorrect?.length) {
+        add(
+          padStats.arpeggio,
+          ans.arpeggioCorrect.map((c) => c && clean),
+        );
+      }
+      const tag = t.pad.chordFunctionTag;
+      if (!padByChordMap.has(tag)) padByChordMap.set(tag, rate());
+      add(padByChordMap.get(tag)!, [ans.bassCorrect && ans.functionCorrect && clean]);
+    }
+  });
+  padStats.byChord = [...padByChordMap.entries()].map(([k, r]) => ({ k, r }));
+
+  // ---- v0.11 guidetone breakdown (by progression) ----
+  const guideByProg = group((t) => t.guidetone?.progressionTag ?? '기타');
+
   // ---- sequential effects (one-step memory assumption) ----
   // Only random questions that follow a random question: their content doesn't depend on
   // history and no mode switch is involved, so a gap between the bars comes from the user,
@@ -367,17 +497,22 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     chance: chanceN ? chanceSum / chanceN : NaN,
     rtBins,
     rtMedian: { correct: median(rtCorrect), wrong: median(rtWrong) },
+    rtOnsetMedian: { correct: median(onsetCorrect), wrong: median(onsetWrong) },
     conditions,
     sequential: { afterOk, afterBad },
     weak,
     speed,
     fastMs,
     errorTypes,
+    drift,
     moves,
     moveShape,
     afterNote,
     aided,
     octave,
+    poly2Stats,
+    padStats,
+    guideByProg,
   };
 }
 

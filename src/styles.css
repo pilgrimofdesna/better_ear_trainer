@@ -242,3 +242,55 @@ select {
 .octblock .pad.keys .deg.acc { height: 48px; font-size: 16px; }
 .slot.half { border-color: #ffc878; color: #ffc878; }
 .slot .om { font-size: 12px; margin-left: 1px; }
+
+/* ---- v0.11 multi-stream & harmonic modules ---- */
+.badges { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+.badge {
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(16, 22, 50, 0.75);
+  color: var(--muted);
+}
+.badge.accent { color: var(--gold); border-color: rgba(246, 215, 122, 0.45); }
+.badge.lock { color: var(--sky); border-color: rgba(143, 199, 255, 0.55); }
+
+.voice-rows { display: flex; flex-direction: column; gap: 10px; width: 100%; align-items: center; }
+.voice-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(16, 22, 50, 0.45);
+  width: 100%;
+  max-width: 420px;
+  justify-content: space-between;
+}
+.voice-row.active { border-color: rgba(143, 199, 255, 0.65); background: rgba(22, 34, 76, 0.65); }
+.voice-label { text-align: left; font-size: 13px; color: var(--muted); min-width: 96px; }
+.voice-label b { display: block; color: var(--ink); font-size: 14px; }
+
+.fn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+.fn-chip {
+  padding: 9px 6px;
+  font-size: 14px;
+  font-weight: 650;
+  border-radius: 10px;
+  text-align: center;
+}
+.fn-chip.selected { border-color: var(--sky); background: rgba(143, 199, 255, 0.18); color: var(--ink); }
+.fn-chip.good { border-color: var(--gold); color: var(--gold); box-shadow: 0 0 14px rgba(246, 215, 122, 0.3); }
+.fn-chip.bad { border-color: var(--bad); color: var(--bad); }
+.fn-chip.reveal { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(246, 215, 122, 0.35) inset; }
+
+.chord-track { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; align-items: flex-end; }
+.chord-col { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.chord-tag { font-size: 12px; font-weight: 600; color: var(--sky); min-height: 16px; }

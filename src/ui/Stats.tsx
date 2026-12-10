@@ -22,10 +22,14 @@ const CONTEXT_NAMES: Record<string, string> = {
 };
 const MODE_NAMES: Record<Mode, string> = { major: '장조', minor: '단조' };
 
-/**
- * Degree name in the user's own naming where that makes sense without a key (numbers or
- * movable do); with no single mode, names that differ by mode fall back to the major-based ones.
- */
+const EXERCISES: { id: Exercise; name: string; unit: string }[] = [
+  { id: 'single', name: '개별 음', unit: '문제' },
+  { id: 'dictation', name: '딕테이션', unit: '멜로디' },
+  { id: 'poly2', name: '2성부 대위', unit: '진행' },
+  { id: 'pad', name: '화성 패드', unit: '화음' },
+  { id: 'guidetone', name: '가이드톤', unit: '패드열' },
+];
+
 function degName(p: number, mode: Mode | null): string {
   const k = settings.value.label;
   if (mode) return labelFor(k === 'do' || k === 'la' ? k : 'degree', p, mode, 0);
@@ -34,17 +38,26 @@ function degName(p: number, mode: Mode | null): string {
 
 export function patternName(key: string): string {
   const parts = key.split(':');
-  // keys carry the mode since v0.9 (deg:M:6); older ones don't (deg:6)
-  const mode = parts.length === 3 ? tagMode(parts[1]) : null;
-  const [kind, body] = [parts[0], parts[parts.length - 1]];
+  const mode = parts.length >= 3 && (parts[1] === 'M' || parts[1] === 'm') ? tagMode(parts[1]) : null;
+  const kind = parts[0];
+  const body = mode ? parts.slice(2).join(':') : parts.slice(1).join(':');
   const d = (x: string) => degName(+x, mode);
   const pre = mode ? `${MODE_NAMES[mode]} ` : '';
   switch (kind) {
     case 'deg':
       return `${pre}${d(body)}`;
+    case 'bass':
+      return `${pre}베이스 ${d(body)}`;
+    case 'fn':
+      return `${pre}화음 ${body}`;
     case 'int': {
       const [a, b] = body.split('>');
       return `${pre}${d(a)} → ${d(b)}`;
+    }
+    case 'sInt': {
+      const [pairPart, deltaPart] = body.split('@');
+      const [a, b] = pairPart.split('>');
+      return `${pre}${d(a)} → ${d(b)} (${deltaPart}반음)`;
     }
     case 'trans': {
       const [a, b] = body.split('>');
@@ -72,7 +85,12 @@ export function patternName(key: string): string {
 
 function Trend({ points }: { points: SessionPoint[] }) {
   const pts = points.slice(-30);
-  const W = 360, H = 170, L = 30, R = 8, T = 10, B = 22;
+  const W = 360,
+    H = 170,
+    L = 30,
+    R = 8,
+    T = 10,
+    B = 22;
   const x = (i: number) => L + (pts.length <= 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (pts.length - 1));
   const y = (v: number) => T + (1 - v) * (H - T - B);
   const line = (get: (p: SessionPoint) => Rate, color: string) => {
@@ -87,7 +105,11 @@ function Trend({ points }: { points: SessionPoint[] }) {
         <path d={segs.join(' ')} fill="none" stroke={color} stroke-width="2" stroke-linejoin="round" />
         {pts.map((p, i) => {
           const r = get(p);
-          return r.n ? <circle cx={x(i)} cy={y(pct(r))} r={Math.min(5, 1.5 + Math.sqrt(r.n) / 2)} fill={color}><title>{`${r.ok}/${r.n}`}</title></circle> : null;
+          return r.n ? (
+            <circle cx={x(i)} cy={y(pct(r))} r={Math.min(5, 1.5 + Math.sqrt(r.n) / 2)} fill={color}>
+              <title>{`${r.ok}/${r.n}`}</title>
+            </circle>
+          ) : null;
         })}
       </g>
     );
@@ -100,8 +122,12 @@ function Trend({ points }: { points: SessionPoint[] }) {
           <text x={L - 4} y={y(v) + 3} text-anchor="end">{`${v * 100}`}</text>
         </g>
       ))}
-      <text x={L} y={H - 6}>처음</text>
-      <text x={W - R} y={H - 6} text-anchor="end">최근</text>
+      <text x={L} y={H - 6}>
+        처음
+      </text>
+      <text x={W - R} y={H - 6} text-anchor="end">
+        최근
+      </text>
       {line((p) => p.random, C.random)}
       {line((p) => p.weakRandom, C.weakR)}
       {line((p) => p.weakBiased, C.weakB)}
@@ -109,7 +135,6 @@ function Trend({ points }: { points: SessionPoint[] }) {
   );
 }
 
-/** A rate with its 95% range: the lighter band is where the true value may be. */
 function Bars({ rows }: { rows: { k: string; r: Rate }[] }) {
   return (
     <div style={{ display: 'grid', gap: '6px' }}>
@@ -155,7 +180,10 @@ function MasteryMap({ rows }: { rows: MasteryRow[] }) {
             <h3>{MODE_NAMES[mode]}</h3>
             <div class="mastery">
               {rs.map((r) => (
-                <div class={`mtile ${r.stage} ${r.guessed ? 'guessed' : ''}`} title={`${STAGE_NAMES[r.stage]} · ${r.n}문제 · ${Math.round(r.lo * 100)}–${Math.round(r.hi * 100)}%`}>
+                <div
+                  class={`mtile ${r.stage} ${r.guessed ? 'guessed' : ''}`}
+                  title={`${STAGE_NAMES[r.stage]} · ${r.n}문제 · ${Math.round(r.lo * 100)}–${Math.round(r.hi * 100)}%`}
+                >
                   <div class="d">{degName(r.pc, mode)}</div>
                   <div class="h">{r.stage === 'sparse' ? `${r.n}문제` : fmt(r.hit)}</div>
                   <div class="x">
@@ -176,7 +204,10 @@ function MasteryMap({ rows }: { rows: MasteryRow[] }) {
       <div class="legend">
         {(['solid', 'slow', 'learning', 'confused', 'weak'] as const).map((s) => (
           <span>
-            <span class={`mtile ${s}`} style={{ display: 'inline-block', width: '12px', height: '12px', padding: 0, verticalAlign: '-2px', marginRight: '5px' }} />
+            <span
+              class={`mtile ${s}`}
+              style={{ display: 'inline-block', width: '12px', height: '12px', padding: 0, verticalAlign: '-2px', marginRight: '5px' }}
+            />
             {STAGE_NAMES[s]}
           </span>
         ))}
@@ -192,17 +223,22 @@ export function Stats() {
   const [mode, setMode] = useState<Mode | null>(null);
   const [clean, setClean] = useState(false);
   const [byChunk, setByChunk] = useState(false);
+
   useEffect(() => {
-    // sessions only fill in the hint flag of old dictation records, so stats still load without them
     Promise.all([allTrials(), db.sessions.toArray().catch(() => [])])
       .then(([ts, ss]) => setTrials(withHints(ts, ss)))
       .catch(() => setTrials([]));
   }, []);
+
   const ofEx = useMemo(() => (trials ? trials.filter((t) => t.exercise === ex) : null), [trials, ex]);
-  const a = useMemo(() => (ofEx ? analyze(ofEx.filter((t) => !mode || t.mode === mode), { cleanOnly: clean }) : null), [ofEx, mode, clean]);
+  const a = useMemo(
+    () => (ofEx ? analyze(ofEx.filter((t) => !mode || t.mode === mode), { cleanOnly: clean }) : null),
+    [ofEx, mode, clean],
+  );
   const map = useMemo(() => (ofEx ? mastery(ofEx) : []), [ofEx]);
   const guesses = map.filter((r) => r.guessed && (!mode || r.mode === mode));
   const d = (p: number) => degName(p, mode);
+  const exMeta = EXERCISES.find((e) => e.id === ex)!;
 
   return (
     <div class="page">
@@ -213,16 +249,11 @@ export function Stats() {
         <span>기록과 분석</span>
       </div>
       <div class="row">
-        <button class={`chip ${ex === 'single' ? 'on' : ''}`} onClick={() => setEx('single')}>
-          개별 음
-        </button>
-        <button class={`chip ${ex === 'dictation' ? 'on' : ''}`} onClick={() => setEx('dictation')}>
-          딕테이션
-        </button>
-        <span class="grow" />
-        <button class={`chip ${clean ? 'on' : ''}`} onClick={() => setClean(!clean)} title="직전 문제와 같은 출제 방식인 문제만 (방식이 바뀐 직후와 세션 첫 문제 제외)">
-          깨끗한 측정만
-        </button>
+        {EXERCISES.map((item) => (
+          <button class={`chip ${ex === item.id ? 'on' : ''}`} onClick={() => setEx(item.id)}>
+            {item.name}
+          </button>
+        ))}
       </div>
       <div class="row">
         {(
@@ -236,20 +267,28 @@ export function Stats() {
             {name}
           </button>
         ))}
+        <span class="grow" />
+        <button
+          class={`chip ${clean ? 'on' : ''}`}
+          onClick={() => setClean(!clean)}
+          title="직전 문제와 같은 출제 방식인 문제만 (방식이 바뀐 직후와 세션 첫 문제 제외)"
+        >
+          깨끗한 측정만
+        </button>
       </div>
 
       {!a ? (
         <p class="muted">불러오는 중…</p>
       ) : a.count === 0 ? (
         <div class="card">
-          <p class="muted">아직 기록이 없어요. 몇 문제 풀고 오면 여기에 쌓입니다.</p>
+          <p class="muted">아직 이 종목의 기록이 없어요. 몇 문제 풀고 오면 여기에 쌓입니다.</p>
         </div>
       ) : (
         <>
           <div class="tiles">
             <div class="tile">
               <div class="v">{a.count}</div>
-              <div class="k">{ex === 'single' ? '문제' : '멜로디'}</div>
+              <div class="k">{exMeta.unit}</div>
             </div>
             <div class="tile">
               <div class="v">{fmt(pct(a.overall.random))}</div>
@@ -266,23 +305,75 @@ export function Stats() {
               <b>모를 때 누르는 답:</b>{' '}
               {guesses.map((g) => `${MODE_NAMES[g.mode]} ${degName(g.pc, g.mode)} (${fmt(g.fa)})`).join(' · ')}
               <br />
-              괄호는 그 음이 아닌데 그 답을 누른 비율이에요. 이 음들의 정답률은 실제보다 높게 나와요. 긴가민가하면 찍지 말고 힌트나 다시 듣기를 쓰세요.
+              괄호는 그 음이 아닌데 그 답을 누른 비율이에요. 긴가민가하면 찍지 말고 힌트나 다시 듣기를 쓰세요.
+            </div>
+          )}
+
+          {ex === 'poly2' && (a.poly2Stats.lower.n > 0 || a.poly2Stats.upper.n > 0) && (
+            <div class="card">
+              <h2>2성부 분리 정확도</h2>
+              <p class="muted small">고음 우위 효과를 상쇄하기 위해 먼저 입력한 아래 성부와 뒤이어 입력한 위 성부의 정확도예요.</p>
+              <Bars
+                rows={[
+                  { k: '① 아래 성부 (베이스 · 선입력)', r: a.poly2Stats.lower },
+                  { k: '② 위 성부 (소프라노)', r: a.poly2Stats.upper },
+                ]}
+              />
+              {a.poly2Stats.byMotion.length > 0 && (
+                <>
+                  <h3>성부 진행 유형별</h3>
+                  <Bars rows={a.poly2Stats.byMotion} />
+                </>
+              )}
+              {a.poly2Stats.byStage.length > 1 && (
+                <>
+                  <h3>음색 단계별</h3>
+                  <Bars rows={a.poly2Stats.byStage} />
+                </>
+              )}
+            </div>
+          )}
+
+          {ex === 'pad' && (a.padStats.bass.n > 0 || a.padStats.func.n > 0) && (
+            <div class="card">
+              <h2>화성 패드 청킹 & 성부 분해</h2>
+              <p class="muted small">현악 패드 속에서 최저음 스나이핑, 화성 기능 청킹, 무재청취 4음 아르페지오 분해 각각의 정답률입니다.</p>
+              <Bars
+                rows={[
+                  { k: '1단계: 최저음(베이스) 스나이핑', r: a.padStats.bass },
+                  { k: '1단계: 화성 기능 청크', r: a.padStats.func },
+                  ...(a.padStats.arpeggio.n > 0 ? [{ k: '2단계: 4음 내청 아르페지오 분해', r: a.padStats.arpeggio }] : []),
+                ]}
+              />
+              {a.padStats.byChord.length > 0 && (
+                <>
+                  <h3>화음 기능별 (베이스+기능 동시 정답)</h3>
+                  <Bars rows={a.padStats.byChord} />
+                </>
+              )}
+            </div>
+          )}
+
+          {ex === 'guidetone' && a.guideByProg.length > 0 && (
+            <div class="card">
+              <h2>연속 패드 내성 가이드톤</h2>
+              <Bars rows={a.guideByProg} />
             </div>
           )}
 
           <div class="card">
             <h2>음별 숙련 단계</h2>
             <p class="muted small">
-              음마다 정답률과 단계예요. 금색은 빠르고 정확한 음, 파랑은 맞지만 오래 걸리는 음({sec(a.fastMs)} 넘게), 빨강은 한 음과 계속 헷갈리는 음(→ 헷갈리는 상대)이에요. 흐린 칸은 6문제 미만이라 판단을 미뤘어요.
+              금색은 빠르고 정확한 음, 파랑은 맞지만 오래 걸리는 음({sec(a.fastMs)} 넘게), 빨강은 한 음과 계속 헷갈리는 음(→ 상대)이에요.
             </p>
             <MasteryMap rows={map} />
           </div>
 
           {ex === 'dictation' && a.errorTypes.ok + a.errorTypes.shifted + a.errorTypes.firstWrong + a.errorTypes.laterWrong > 0 && (
             <div class="card">
-              <h2>멜로디가 틀리는 방식</h2>
+              <h2>멜로디가 틀리는 방식 & 전조 저항</h2>
               <p class="muted small">
-                "통째로 밀림"은 첫 음은 틀렸는데 음 사이 간격은 다 맞은 경우예요. 으뜸음이 아니라 앞 음을 기준으로 듣고 있다는 신호라서, 이 비율이 줄어드는 게 목표예요.
+                "통째로 밀림"은 첫 음은 틀렸는데 음 사이 간격은 다 맞은 경우예요. 으뜸음이 아니라 앞 음 기준으로 듣고 있다는 신호입니다.
               </p>
               {(() => {
                 const e = a.errorTypes;
@@ -311,6 +402,29 @@ export function Stats() {
                   </>
                 );
               })()}
+              {a.drift.eligible > 0 && (
+                <p class="muted small">
+                  첫 음을 맞힌 뒤 둘째 음을 틀린 {a.drift.eligible}문제 중 {a.drift.matched}문제({fmt(a.drift.matched / a.drift.eligible)})가 인접 장조 회전(버금딸림 +5반음 {a.drift.subdominant5}건, 반음 위 +1반음 {a.drift.neapolitan1}건 포함) 패턴과 일치합니다.
+                </p>
+              )}
+              {a.conditions.keyClarity.length > 0 && (
+                <>
+                  <h3>조성 선명도별 (melodyKeyRank)</h3>
+                  <Bars rows={a.conditions.keyClarity} />
+                </>
+              )}
+              {a.conditions.contextDecay.length > 1 && (
+                <>
+                  <h3>문맥 감쇠 블록 (내적 토닉 유지력)</h3>
+                  <Bars rows={a.conditions.contextDecay} />
+                </>
+              )}
+              {a.conditions.grammarStage.length > 1 && (
+                <>
+                  <h3>문법 단계별</h3>
+                  <Bars rows={a.conditions.grammarStage} />
+                </>
+              )}
               <h3>앞 음에서 움직인 폭별 정확도</h3>
               <Bars
                 rows={[
@@ -336,14 +450,19 @@ export function Stats() {
 
           <div class="card">
             <h2>랜덤 vs 약점 패턴</h2>
-            <p class="muted small">
-              파랑은 전체 실력(랜덤 출제), 금색은 그 시점에 약했던 패턴이 랜덤 문제에서 나왔을 때, 보라는 약했던 패턴을 일부러 냈을 때의 정확도예요.
-              금색이 올라오면 약점 훈련이 실제 실력으로 옮겨가고 있다는 뜻이에요.
-            </p>
             <div class="legend">
-              <span><i style={{ background: C.random }} />랜덤 전체</span>
-              <span><i style={{ background: C.weakR }} />약점 · 랜덤에서</span>
-              <span><i style={{ background: C.weakB }} />약점 · 편향 출제</span>
+              <span>
+                <i style={{ background: C.random }} />
+                랜덤 전체
+              </span>
+              <span>
+                <i style={{ background: C.weakR }} />
+                약점 · 랜덤에서
+              </span>
+              <span>
+                <i style={{ background: C.weakB }} />
+                약점 · 편향 출제
+              </span>
             </div>
             <div class="row">
               <button class={`chip ${!byChunk ? 'on' : ''}`} onClick={() => setByChunk(false)}>
@@ -379,7 +498,8 @@ export function Stats() {
           <div class="card">
             <h2>바로 들린 음과 따져서 답한 음</h2>
             <p class="muted small">
-              음이 처음 울린 순간부터 답할 때까지 (딕테이션은 음마다, 다시 듣기에 쓴 시간 포함). {sec(a.fastMs)} 안에 답하면 "바로 들림"으로 봐요. 정답 중앙값 {sec(a.rtMedian.correct)}, 오답 중앙값 {sec(a.rtMedian.wrong)}.
+              음이 처음 울린 순간부터 답할 때까지. {sec(a.fastMs)} 안에 답하면 "바로 들림"으로 봐요. 정답 중앙값 {sec(a.rtMedian.correct)}, 오답 중앙값 {sec(a.rtMedian.wrong)}
+              {Number.isFinite(a.rtOnsetMedian.correct) && ` (첫 입력 시작 rtOnset 중앙값 ${sec(a.rtOnsetMedian.correct)})`}.
               {a.aided > 0 && ` 힌트를 쓴 문제 ${a.aided}개는 맞혀도 정답으로 세지 않았어요.`}
             </p>
             <Bars
@@ -392,79 +512,80 @@ export function Stats() {
             <Bars rows={a.rtBins.map((b) => ({ k: b.label, r: b.r }))} />
           </div>
 
-          <div class="card">
-            <h2>디그리별 (찍기 보정)</h2>
-            <p class="muted small">
-              정답률만 보면 긴가민가할 때 자주 누르는 답이 높게 나와요. "누른 횟수"와 오경보율(아닌데 그 답을 고른 비율)을 빼서 보정한 값이 진짜 구분 능력에 가깝습니다. 우연 정답률 평균 {fmt(a.chance)}.
-              {!mode && ' 장조와 단조를 합친 표예요. 위에서 조를 고르면 따로 볼 수 있어요.'}
-            </p>
-            <div class="scroll-x">
-              <table class="grid">
-                <thead>
-                  <tr>
-                    <th>음</th>
-                    <th>출제</th>
-                    <th>정답률</th>
-                    <th>누른 횟수</th>
-                    <th>오경보</th>
-                    <th>보정</th>
-                    <th>d′</th>
-                    <th>반응</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {a.degrees.map((row) => (
-                    <tr class={row.n < 6 ? 'dim' : ''}>
-                      <td>{d(row.pc)}</td>
-                      <td>{row.n}</td>
-                      <td>{fmt(row.hit)}</td>
-                      <td>{row.pressed}</td>
-                      <td>{fmt(row.fa)}</td>
-                      <td style={{ color: row.corrected < 0.5 ? 'var(--bad)' : 'var(--gold)' }}>{fmt(row.corrected)}</td>
-                      <td>{row.dprime.toFixed(1)}</td>
-                      <td>{sec(row.medianRt)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="card">
-            <h2>혼동 행렬</h2>
-            <p class="muted small">행 = 실제 음, 열 = 고른 답</p>
-            <div class="scroll-x">
-              <table class="grid">
-                <thead>
-                  <tr>
-                    <th />
-                    {a.degrees.map((col) => (
-                      <th>{d(col.pc)}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {a.degrees.map((row) => (
+          {a.degrees.length > 0 && (
+            <div class="card">
+              <h2>디그리별 (찍기 보정)</h2>
+              <p class="muted small">
+                오경보율(아닌데 그 답을 고른 비율)을 빼서 보정한 값이 진짜 구분 능력에 가깝습니다. 우연 정답률 평균 {fmt(a.chance)}.
+              </p>
+              <div class="scroll-x">
+                <table class="grid">
+                  <thead>
                     <tr>
-                      <th>{d(row.pc)}</th>
-                      {a.degrees.map((col) => {
-                        const v = a.confusion.get(`${row.pc}>${col.pc}`) ?? 0;
-                        const share = row.n ? v / row.n : 0;
-                        const bg = row.pc === col.pc ? `rgba(246,215,122,${share * 0.6})` : `rgba(255,143,163,${share * 0.9})`;
-                        return <td style={{ background: v ? bg : undefined }}>{v || ''}</td>;
-                      })}
+                      <th>음</th>
+                      <th>출제</th>
+                      <th>정답률</th>
+                      <th>누른 횟수</th>
+                      <th>오경보</th>
+                      <th>보정</th>
+                      <th>d′</th>
+                      <th>반응</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {a.degrees.map((row) => (
+                      <tr class={row.n < 6 ? 'dim' : ''}>
+                        <td>{d(row.pc)}</td>
+                        <td>{row.n}</td>
+                        <td>{fmt(row.hit)}</td>
+                        <td>{row.pressed}</td>
+                        <td>{fmt(row.fa)}</td>
+                        <td style={{ color: row.corrected < 0.5 ? 'var(--bad)' : 'var(--gold)' }}>{fmt(row.corrected)}</td>
+                        <td>{row.dprime.toFixed(1)}</td>
+                        <td>{sec(row.medianRt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          )}
+
+          {a.degrees.length > 0 && (
+            <div class="card">
+              <h2>혼동 행렬</h2>
+              <p class="muted small">행 = 실제 음, 열 = 고른 답</p>
+              <div class="scroll-x">
+                <table class="grid">
+                  <thead>
+                    <tr>
+                      <th />
+                      {a.degrees.map((col) => (
+                        <th>{d(col.pc)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {a.degrees.map((row) => (
+                      <tr>
+                        <th>{d(row.pc)}</th>
+                        {a.degrees.map((col) => {
+                          const v = a.confusion.get(`${row.pc}>${col.pc}`) ?? 0;
+                          const share = row.n ? v / row.n : 0;
+                          const bg =
+                            row.pc === col.pc ? `rgba(246,215,122,${share * 0.6})` : `rgba(255,143,163,${share * 0.9})`;
+                          return <td style={{ background: v ? bg : undefined }}>{v || ''}</td>;
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           <div class="card">
             <h2>조건별 정확도</h2>
-            <p class="muted small">
-              관계를 듣고 있다면 기준음 높이, 음역, 음색이 달라도 정확도가 비슷해야 해요. 한쪽만 크게 낮으면 표면 단서에 기대고 있다는 신호예요. 밝은 띠는 95% 신뢰 구간이라, 띠가 겹치면 차이가 우연일 수 있어요.
-            </p>
             {!mode && (
               <>
                 <h3>조</h3>
@@ -483,11 +604,11 @@ export function Stats() {
             <Bars rows={a.conditions.drone} />
             {ex === 'dictation' && (
               <>
-                <h3>답하는 방식</h3>
+                <h3>답하는 방식 (부분·역순 보고 포함)</h3>
                 <Bars rows={a.conditions.answerMode} />
                 <h3>음 사이</h3>
                 <Bars rows={a.conditions.gap} />
-                <h3>옥타브 답하기 (막대는 음 이름 정답률)</h3>
+                <h3>옥타브 답하기</h3>
                 <Bars rows={a.conditions.octaveMode} />
                 {a.octave.n > 0 && <Bars rows={[{ k: '음 이름을 맞힌 음 중 위·아래도 맞힌 비율', r: a.octave }]} />}
               </>
@@ -496,7 +617,6 @@ export function Stats() {
 
           <div class="card">
             <h2>직전 문제의 영향</h2>
-            <p class="muted small">모두 랜덤 출제 문제의 정확도예요. 문제 내용이 이전 기록과 무관해서, 차이가 나면 직전 문제가 판단에 영향을 준다는 뜻이에요.</p>
             <Bars
               rows={[
                 { k: '직전 정답 뒤 (랜덤 → 랜덤)', r: a.sequential.afterOk },

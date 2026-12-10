@@ -57,13 +57,19 @@ describe('session drone level', () => {
 });
 
 describe('drone questions', () => {
-  const build = (exercise: 'single' | 'dictation', drone: boolean, droneMix: boolean, preset: 'diatonic' | 'chromatic' = 'diatonic') =>
+  const build = (
+    exercise: 'single' | 'dictation',
+    drone: boolean,
+    droneMix: boolean,
+    preset: 'diatonic' | 'chromatic' = 'diatonic',
+    allowDoWithDrone = true,
+  ) =>
     buildQuestion({
       exercise,
       s: {
         ...DEFAULTS,
         single: { ...DEFAULTS.single, drone, droneMix, preset },
-        dictation: { ...DEFAULTS.dictation, drone, droneMix, preset },
+        dictation: { ...DEFAULTS.dictation, drone, droneMix, preset, allowDoWithDrone },
       },
       slot: { selection: 'random', blockPos: 0, pairPos: 0 },
       model: new WeaknessModel(),
@@ -72,33 +78,49 @@ describe('drone questions', () => {
       prevTargetPc: null,
     });
 
-  for (const exercise of ['single', 'dictation'] as const) {
-    it(exercise + ': never asks or offers do over a drone', () => {
-      for (const preset of ['diatonic', 'chromatic'] as const) {
-        for (let i = 0; i < 150; i++) {
-          const q = build(exercise, true, false, preset);
-          expect(q.drone).toBe(true);
-          expect(q.choiceSet).not.toContain(0);
-          expect(q.target.map(pc)).not.toContain(0);
-        }
+  it('single: never asks or offers do over a drone', () => {
+    for (const preset of ['diatonic', 'chromatic'] as const) {
+      for (let i = 0; i < 150; i++) {
+        const q = build('single', true, false, preset);
+        expect(q.drone).toBe(true);
+        expect(q.choiceSet).not.toContain(0);
+        expect(q.target.map(pc)).not.toContain(0);
       }
-    });
+    }
+  });
 
-    it(exercise + ': random mix gives both kinds, and do only without the drone', () => {
-      let on = 0;
-      let doWithoutDrone = 0;
-      for (let i = 0; i < 400; i++) {
-        const q = build(exercise, false, true);
-        if (q.drone) {
-          on++;
-          expect(q.target.map(pc)).not.toContain(0);
-        } else if (q.target.map(pc).includes(0)) doWithoutDrone++;
-      }
-      expect(on).toBeGreaterThan(140);
-      expect(on).toBeLessThan(260);
-      expect(doWithoutDrone).toBeGreaterThan(0);
-    });
-  }
+  it('single: random mix gives both kinds, and do only without the drone', () => {
+    let on = 0;
+    let doWithoutDrone = 0;
+    for (let i = 0; i < 400; i++) {
+      const q = build('single', false, true);
+      if (q.drone) {
+        on++;
+        expect(q.target.map(pc)).not.toContain(0);
+      } else if (q.target.map(pc).includes(0)) doWithoutDrone++;
+    }
+    expect(on).toBeGreaterThan(140);
+    expect(on).toBeLessThan(260);
+    expect(doWithoutDrone).toBeGreaterThan(0);
+  });
+
+  it('dictation: keeps do (0) over a drone by default (v0.11 allowDoWithDrone), and omits it when disabled', () => {
+    let withDo = 0;
+    for (let i = 0; i < 120; i++) {
+      const q = build('dictation', true, false, 'chromatic', true);
+      expect(q.drone).toBe(true);
+      expect(q.choiceSet).toContain(0);
+      if (q.target.map(pc).includes(0)) withDo++;
+    }
+    expect(withDo).toBeGreaterThan(10);
+
+    for (let i = 0; i < 80; i++) {
+      const q = build('dictation', true, false, 'chromatic', false);
+      expect(q.drone).toBe(true);
+      expect(q.choiceSet).not.toContain(0);
+      expect(q.target.map(pc)).not.toContain(0);
+    }
+  });
 
   it('off means no drone and do stays in', () => {
     const q = build('single', false, false);

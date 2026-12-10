@@ -3,8 +3,9 @@ import { Home } from './Home';
 import { Trainer } from './Trainer';
 import { Stats } from './Stats';
 import { SettingsPage } from './SettingsPage';
+import type { ExerciseKind } from '../data/db';
 
-export type Route = 'home' | 'single' | 'dictation' | 'stats' | 'settings';
+export type Route = 'home' | ExerciseKind | 'stats' | 'settings';
 export const route = signal<Route>('home');
 
 export function go(r: Route) {
@@ -15,9 +16,11 @@ export function go(r: Route) {
 export function App() {
   switch (route.value) {
     case 'single':
-      return <Trainer exercise="single" />;
     case 'dictation':
-      return <Trainer exercise="dictation" />;
+    case 'poly2':
+    case 'pad':
+    case 'guidetone':
+      return <Trainer key={route.value} exercise={route.value} />;
     case 'stats':
       return <Stats />;
     case 'settings':

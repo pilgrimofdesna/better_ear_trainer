@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { go } from './App';
 import { settings, patch, DEFAULTS } from '../settings';
 import { TIMBRES, type TimbreId } from '../audio/timbres';
-import { audio, playEvents, setVolume } from '../audio/engine';
+import { audio, playEvents, setKeepAlive, setVolume } from '../audio/engine';
 import type { ContextKind } from '../music/context';
 import { DEGREE_LABELS, LABEL_KINDS, midiToHz, type LabelKind } from '../music/theory';
 import { archiveOldTrials, exportBackup, exportBackupText, importBackup, storageInfo, requestPersistence } from '../data/db';
@@ -30,14 +30,14 @@ function preview(id: TimbreId) {
 
 export function SettingsPage() {
   const s = settings.value;
+  const g = s.dictation.grammar;
   const [info, setInfo] = useState<Awaited<ReturnType<typeof storageInfo>> | null>(null);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState<DataJob | null>(null);
-  const running = useRef(false); // state alone lets a fast double tap through
+  const running = useRef(false);
   const refresh = () => storageInfo().then(setInfo).catch(() => {});
   useEffect(() => void refresh(), []);
 
-  /** One data job at a time; the export, import and archive buttons are disabled while it runs. */
   async function run(job: DataJob, work: () => Promise<string>, failMsg: string) {
     if (running.current) return;
     running.current = true;
@@ -70,7 +70,6 @@ export function SettingsPage() {
       async () => {
         const day = new Date().toISOString().slice(0, 10);
         if (inViewer()) {
-          // the artifact viewer blocks plain download links; it saves the file itself after asking
           await saveViaViewer(`stellar-ear-backup-${day}.txt`, await exportBackupText());
           return '백업 파일을 저장했어요';
         }
@@ -88,7 +87,7 @@ export function SettingsPage() {
   function doImport(e: Event) {
     const input = e.target as HTMLInputElement;
     const f = input.files?.[0];
-    input.value = ''; // so picking the same file again still fires onChange
+    input.value = '';
     if (!f) return;
     void run(
       'import',
@@ -118,7 +117,7 @@ export function SettingsPage() {
         <button class="link" onClick={() => go('home')}>
           ← 홈
         </button>
-        <span>설정</span>
+        <span>설정 (v0.11)</span>
       </div>
 
       <div class="card">
@@ -126,7 +125,15 @@ export function SettingsPage() {
         <p class="muted small">켜진 음색 중에서 문제마다 무작위로 골라요. 이름을 누르면 켜고 끄고, ▶로 미리 들어요.</p>
         {TIMBRES.map((t) => (
           <div class="spread">
-            <button class={`chip ${s.timbres.includes(t.id) ? 'on' : ''}`} onClick={() => patch((x) => (x.timbres = toggle(x.timbres, t.id)))}>
+            <button
+              class={`chip ${s.timbres.includes(t.id) ? 'on' : ''}`}
+              onClick={() =>
+                patch((x) => {
+                  const next = toggle(x.timbres, t.id);
+                  if (next.length) x.timbres = next;
+                })
+              }
+            >
               {t.name}
               {t.sustained ? ' · 지속음' : ''}
             </button>
@@ -138,22 +145,46 @@ export function SettingsPage() {
       </div>
 
       <div class="card">
-        <h2>맥락과 기준음</h2>
+        <h2>맥락 · 기준음 · 적응 샘플러</h2>
         <div class="row">
           {CONTEXTS.map((c) => (
-            <button class={`chip ${s.contextKinds.includes(c.id) ? 'on' : ''}`} onClick={() => patch((x) => (x.contextKinds = toggle(x.contextKinds, c.id)))}>
+            <button
+              class={`chip ${s.contextKinds.includes(c.id) ? 'on' : ''}`}
+              onClick={() =>
+                patch((x) => {
+                  const next = toggle(x.contextKinds, c.id);
+                  if (next.length) x.contextKinds = next;
+                })
+              }
+            >
               {c.name}
             </button>
           ))}
         </div>
         <div class="row">
           <span class="muted small">맥락 들려주기</span>
-          {[
-            [1, '매 문제'],
-            [4, '4문제마다'],
-            [12, '12문제마다'],
-          ].map(([n, name]) => (
-            <button class={`chip ${s.contextEvery === n ? 'on' : ''}`} onClick={() => patch((x) => (x.contextEvery = n as number))}>
+          {(
+            [
+              [1, '매 문제'],
+              [4, '4문제마다'],
+              [6, '6문제마다'],
+              [12, '12문제마다'],
+            ] as const
+          ).map(([n, name]) => (
+            <button class={`chip ${s.contextEvery === n ? 'on' : ''}`} onClick={() => patch((x) => (x.contextEvery = n))}>
+              {name}
+            </button>
+          ))}
+        </div>
+        <div class="row">
+          <span class="muted small">장·단조 전환</span>
+          {(
+            [
+              [1, '매번 섞기'],
+              [6, '6문제 블록 고정'],
+            ] as const
+          ).map(([n, name]) => (
+            <button class={`chip ${(s.modeBlockSize ?? 1) === n ? 'on' : ''}`} onClick={() => patch((x) => (x.modeBlockSize = n))}>
               {name}
             </button>
           ))}
@@ -162,12 +193,29 @@ export function SettingsPage() {
           <span>기준음 연속 디튠 (±50센트)</span>
           <input type="checkbox" checked={s.detune} onChange={() => patch((x) => (x.detune = !x.detune))} />
         </label>
+        <label class="field">
+          <span>EMA 12×12 볼츠만 혼동 행렬 샘플러 사용</span>
+          <input type="checkbox" checked={!!s.useEmaSampler} onChange={() => patch((x) => (x.useEmaSampler = !x.useEmaSampler))} />
+        </label>
+        <label class="field">
+          <span>단음 대조 쌍에서 옥타브(±1)·음색 직교 변경</span>
+          <input
+            type="checkbox"
+            checked={!!s.single.pairOrthogonal}
+            onChange={() => patch((x) => (x.single.pairOrthogonal = !x.single.pairOrthogonal))}
+          />
+        </label>
         <div class="row">
           <span class="muted small">개별 음 음역</span>
           {[-1, 0, 1, 2].map((o) => (
             <button
               class={`chip ${s.single.octaves.includes(o) ? 'on' : ''}`}
-              onClick={() => patch((x) => (x.single.octaves = toggle(x.single.octaves, o).sort()))}
+              onClick={() =>
+                patch((x) => {
+                  const next = toggle(x.single.octaves, o).sort((a, b) => a - b);
+                  if (next.length) x.single.octaves = next;
+                })
+              }
             >
               {o >= 0 ? '+' : ''}
               {o}
@@ -178,7 +226,7 @@ export function SettingsPage() {
 
       <div class="card">
         <h2>직접 고른 디그리</h2>
-        <p class="muted small">고르면 두 훈련 모두 "직접 선택" 세트를 써요. 홈에서 프리셋을 누르면 다시 프리셋으로 돌아갑니다.</p>
+        <p class="muted small">고르면 개별 음·딕테이션 모두 "직접 선택" 세트를 써요. 홈에서 프리셋을 누르면 돌아갑니다.</p>
         <div class="row">
           {DEGREE_LABELS.map((l, p) => (
             <button
@@ -201,22 +249,157 @@ export function SettingsPage() {
       </div>
 
       <div class="card">
-        <h2>딕테이션 구성</h2>
+        <h2>딕테이션 · 문법 · 정신물리학 제어</h2>
+        <div class="row">
+          <span class="muted small">선율 생성</span>
+          {(
+            [
+              [0, '자유 선율'],
+              [1, 'Stage 1 (샌드위치)'],
+              [2, 'Stage 2 (라인 클리셰)'],
+              [3, 'Stage 3 (무앵커)'],
+            ] as const
+          ).map(([st, label]) => {
+            const on = st === 0 ? !g.enabled : g.enabled && g.stage === st;
+            return (
+              <button
+                class={`chip ${on ? 'on' : ''}`}
+                onClick={() =>
+                  patch((x) => {
+                    if (st === 0) x.dictation.grammar.enabled = false;
+                    else {
+                      x.dictation.preset = 'chromatic';
+                      x.dictation.grammar.enabled = true;
+                      x.dictation.grammar.stage = st;
+                      x.dictation.grammar.maxChromaticNotes = st === 1 ? 1 : 2;
+                      x.dictation.grammar.maxKeyRank = st === 1 ? 1 : st === 2 ? 2 : 4;
+                    }
+                  })
+                }
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        {!g.enabled && (
+          <>
+            <label class="field">
+              <span>반음계 음 포함 비율 ({Math.round((s.dictation.chromaticShare ?? 0.3) * 100)}%)</span>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.1"
+                value={s.dictation.chromaticShare ?? 0.3}
+                onInput={(e) => {
+                  const v = +(e.target as HTMLInputElement).value;
+                  patch((x) => (x.dictation.chromaticShare = v));
+                }}
+              />
+            </label>
+            <label class="field">
+              <span>조성이 분명한 멜로디 비율 ({Math.round((s.dictation.clearKeyShare ?? 0) * 100)}%)</span>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.1"
+                value={s.dictation.clearKeyShare ?? 0}
+                onInput={(e) => {
+                  const v = +(e.target as HTMLInputElement).value;
+                  patch((x) => (x.dictation.clearKeyShare = v));
+                }}
+              />
+            </label>
+            <p class="muted small">
+              0%는 제한 없음, 50~70%는 조성이 또렷한 선율(1~4위)과 옆 조 끌림을 버티는 선율을 섞어 내고, 100%는 또렷한 선율만 냅니다.
+            </p>
+          </>
+        )}
+
         <label class="field">
-          <span>반음계 음이 든 멜로디 비율 ({Math.round((s.dictation.chromaticShare ?? 0.3) * 100)}%)</span>
+          <span>6문제 문맥 감쇠 블록 (첫 문제만 카덴스, 2~6번 무맥락·무드론)</span>
           <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.1"
-            value={s.dictation.chromaticShare ?? 0.3}
-            onInput={(e) => {
-              const v = +(e.target as HTMLInputElement).value;
-              patch((x) => (x.dictation.chromaticShare = v));
-            }}
+            type="checkbox"
+            checked={!!g.contextDecayBlock}
+            onChange={() => patch((x) => (x.dictation.grammar.contextDecayBlock = !x.dictation.grammar.contextDecayBlock))}
           />
         </label>
-        <p class="muted small">크로매틱처럼 음계 전체에 반음계 음을 더한 세트에만 적용돼요. 나머지 멜로디는 음계음만으로 나와요.</p>
+
+        <label class="field">
+          <span>드론이 켜져 있어도 으뜸음(1 / do) 출제 허용</span>
+          <input
+            type="checkbox"
+            checked={s.dictation.allowDoWithDrone ?? true}
+            onChange={() => patch((x) => (x.dictation.allowDoWithDrone = !(x.dictation.allowDoWithDrone ?? true)))}
+          />
+        </label>
+
+        <label class="field">
+          <span>3-Up 1-Down 음 간격 속도 적응 계단법 (현재 {g.adaptiveIoiMs}ms)</span>
+          <input
+            type="checkbox"
+            checked={!!g.adaptiveIoi}
+            onChange={() => patch((x) => (x.dictation.grammar.adaptiveIoi = !x.dictation.grammar.adaptiveIoi))}
+          />
+        </label>
+        {g.adaptiveIoi && (
+          <div class="row">
+            <span class="muted small">기준 간격 선택</span>
+            {[800, 680, 580, 490, 420, 360].map((ms) => (
+              <button
+                class={`chip ${g.adaptiveIoiMs === ms ? 'on' : ''}`}
+                onClick={() => patch((x) => (x.dictation.grammar.adaptiveIoiMs = ms))}
+              >
+                {ms}ms
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div class="row">
+          <span class="muted small">소리 종료 후 입력 잠금</span>
+          {(
+            [
+              [0, '끔 (즉시 입력)'],
+              [400, '0.4초'],
+              [700, '0.7초 (에코익 잠금)'],
+            ] as const
+          ).map(([ms, label]) => (
+            <button
+              class={`chip ${(g.echoicLockMs ?? 0) === ms ? 'on' : ''}`}
+              onClick={() =>
+                patch((x) => {
+                  x.dictation.grammar.echoicLockMs = ms;
+                  x.poly2.echoicLockMs = ms;
+                  x.pad.echoicLockMs = ms;
+                  x.guidetone.echoicLockMs = ms;
+                })
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div class="row">
+          <span class="muted small">답할 음</span>
+          {(
+            [
+              ['all', '전부'],
+              ['last', '마지막 음만'],
+              ['mix', '섞기'],
+              ['sperling', '사후 단서(부분·역순 20%)'],
+            ] as const
+          ).map(([v, name]) => (
+            <button class={`chip ${(s.dictation.answer ?? 'all') === v ? 'on' : ''}`} onClick={() => patch((x) => (x.dictation.answer = v))}>
+              {name}
+            </button>
+          ))}
+        </div>
+
         <div class="row">
           <span class="muted small">도약</span>
           {(
@@ -231,6 +414,7 @@ export function SettingsPage() {
             </button>
           ))}
         </div>
+
         <div class="row">
           <span class="muted small">음 사이</span>
           {(
@@ -246,28 +430,29 @@ export function SettingsPage() {
             </button>
           ))}
         </div>
-        <div class="row">
-          <span class="muted small">답할 음</span>
-          {(
-            [
-              ['all', '전부'],
-              ['last', '마지막 음만'],
-              ['mix', '섞기'],
-            ] as const
-          ).map(([v, name]) => (
-            <button class={`chip ${(s.dictation.answer ?? 'all') === v ? 'on' : ''}`} onClick={() => patch((x) => (x.dictation.answer = v))}>
-              {name}
-            </button>
-          ))}
-        </div>
+
         <label class="field">
           <span>옥타브까지 답하기</span>
           <input type="checkbox" checked={!!s.dictation.octave} onChange={() => patch((x) => (x.dictation.octave = !x.dictation.octave))} />
         </label>
-        <p class="muted small">
-          켜면 건반이 세 옥타브로 늘어나 좌우로 넘겨요. 음마다 위로 갈지 아래로 갈지가 반반이라(sol 다음 re가 올라갈 수도 내려갈 수도 있어요) 이름만으로는 방향을 알 수 없어요. 첫 음은 어느 옥타브에 눌러도 되고, 그 뒤 음은 첫 음 기준으로 맞는 옥타브에 눌러야 정답이에요.
-        </p>
-        <p class="muted small">"쉼"과 "으뜸음"은 앞 음의 기억을 흐리게 해서, 다음 음을 앞 음이 아니라 으뜸음에 대고 듣게 도와요. "마지막 음만"은 앞 음은 흘려듣고 끝 음의 자리만 답하는 연습이에요.</p>
+        {s.dictation.octave && (
+          <label class="field">
+            <span>옥타브 모드에서도 최대 도약({s.dictation.maxLeap}반음) 제한 지키기</span>
+            <input
+              type="checkbox"
+              checked={s.dictation.octaveLimitLeap ?? true}
+              onChange={() => patch((x) => (x.dictation.octaveLimitLeap = !(x.dictation.octaveLimitLeap ?? true)))}
+            />
+          </label>
+        )}
+        <label class="field">
+          <span>딕테이션 대조 쌍에서도 음색 직교 변경</span>
+          <input
+            type="checkbox"
+            checked={!!s.dictation.pairOrthogonal}
+            onChange={() => patch((x) => (x.dictation.pairOrthogonal = !x.dictation.pairOrthogonal))}
+          />
+        </label>
         <label class="field">
           <span>드론 음량</span>
           <input
@@ -293,10 +478,14 @@ export function SettingsPage() {
       </div>
 
       <div class="card">
-        <h2>화면과 진행</h2>
+        <h2>화면 · 오디오 · 진행</h2>
         <label class="field" for="label-big">
           <span>음 이름 (크게)</span>
-          <select id="label-big" value={s.label ?? 'degree'} onChange={(e) => patch((x) => (x.label = (e.target as HTMLSelectElement).value as LabelKind))}>
+          <select
+            id="label-big"
+            value={s.label ?? 'degree'}
+            onChange={(e) => patch((x) => (x.label = (e.target as HTMLSelectElement).value as LabelKind))}
+          >
             {LABEL_KINDS.map((k) => (
               <option value={k.id}>{k.name}</option>
             ))}
@@ -314,6 +503,19 @@ export function SettingsPage() {
             ))}
             <option value="none">없음</option>
           </select>
+        </label>
+        <label class="field">
+          <span>블루투스 무음 깨움 유지 (0.0001 Gain keep-alive)</span>
+          <input
+            type="checkbox"
+            checked={!!s.keepAlive}
+            onChange={() =>
+              patch((x) => {
+                x.keepAlive = !x.keepAlive;
+                setKeepAlive(x.keepAlive);
+              })
+            }
+          />
         </label>
         <label class="field">
           <span>플루트 숨소리</span>
@@ -370,7 +572,13 @@ export function SettingsPage() {
           </button>
           <label class="chip" style={{ cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.4 : 1 }} aria-disabled={!!busy}>
             {busy === 'import' ? '가져오는 중…' : '백업 가져오기'}
-            <input type="file" accept=".gz,.txt,application/gzip,text/plain" style={{ display: 'none' }} disabled={!!busy} onChange={doImport} />
+            <input
+              type="file"
+              accept=".gz,.txt,application/gzip,text/plain"
+              style={{ display: 'none' }}
+              disabled={!!busy}
+              onChange={doImport}
+            />
           </label>
         </div>
         <div class="row">

@@ -17,7 +17,19 @@ class FakeNode {
   }
   disconnect() {}
 }
+class FakeOsc extends FakeNode {
+  started = false;
+  stopped = false;
+  start() {
+    this.started = true;
+  }
+  stop() {
+    this.stopped = true;
+  }
+}
 const clock = { currentTime: 10, out: { contextTime: 10, performanceTime: 0 } };
+let lastGain: FakeNode | null = null;
+let lastOsc: FakeOsc | null = null;
 class FakeContext {
   state = 'running';
   sampleRate = 100;
@@ -25,7 +37,8 @@ class FakeContext {
   get currentTime() {
     return clock.currentTime;
   }
-  createGain = () => new FakeNode();
+  createGain = () => (lastGain = new FakeNode());
+  createOscillator = () => (lastOsc = new FakeOsc());
   createDynamicsCompressor = () => new FakeNode();
   createConvolver = () => new FakeNode();
   createBiquadFilter = () => new FakeNode();
@@ -35,7 +48,7 @@ class FakeContext {
 }
 vi.stubGlobal('AudioContext', FakeContext);
 
-const { wallClock } = await import('./engine');
+const { KEEP_ALIVE_GAIN, isKeepAliveActive, setKeepAlive, wallClock } = await import('./engine');
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -55,5 +68,17 @@ describe('wallClock', () => {
     clock.out = { contextTime: 10, performanceTime: 0 };
     clock.currentTime = 12;
     expect(wallClock(13)).toBe(epoch + 1000);
+  });
+
+  it('starts and stops the 0.0001 silent keep-alive node cleanly', () => {
+    expect(isKeepAliveActive()).toBe(false);
+    setKeepAlive(true);
+    expect(isKeepAliveActive()).toBe(true);
+    expect(lastOsc?.started).toBe(true);
+    expect(lastGain?.gain.value).toBe(KEEP_ALIVE_GAIN);
+    const osc = lastOsc!;
+    setKeepAlive(false);
+    expect(isKeepAliveActive()).toBe(false);
+    expect(osc.stopped).toBe(true);
   });
 });

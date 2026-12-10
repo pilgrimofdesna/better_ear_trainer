@@ -1,6 +1,7 @@
 // Key-establishing context pool: cadences, drones, scales, arpeggios, with randomized
 // voicing, register, top note and tempo, so no single fixed cadence becomes a shortcut.
 import { type Mode, SCALES, TONIC_TRIAD, pick, rand, uniform } from './theory';
+import type { TimbreId } from '../audio/timbres';
 
 export interface NoteEvent {
   semi: number; // semitones from the tonic (may be negative)
@@ -8,6 +9,8 @@ export interface NoteEvent {
   dur: number;
   vel: number; // 0..1
   sustain?: boolean; // drone-style sustained voice
+  timbre?: TimbreId; // optional per-note voice override (e.g. heterogeneous poly2)
+  envelope?: 'string_pad'; // 180ms attack, sustained hold, 400ms release string ensemble pad
 }
 
 export type ContextKind = 'cadence' | 'drone' | 'scale' | 'arpeggio';
