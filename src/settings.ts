@@ -67,7 +67,7 @@ export const DEFAULTS: Settings = {
   volume: 0.9,
   fluteBreath: false,
   autoCompare: true,
-  exam: false,
+  exam: false, // opt-in: the log is compared across months, so practice stays as it was
 };
 
 const KEY = 'stellar-ear.settings.v1';

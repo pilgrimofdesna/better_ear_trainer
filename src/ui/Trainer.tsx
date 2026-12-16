@@ -66,7 +66,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
 
   const r = useRef({
     sessionId: null as Promise<number> | null,
-    exam: !!settings.value.exam, // 시험 모드, fixed for the session (session/exam.ts)
+    exam: !!settings.value.exam, // 시험 모드 (session/exam.ts): read once, so a session is all practice or all exam
     model: new WeaknessModel([], 150, SELECTION_RECENCY),
     schedule: new BlockSchedule(),
     retries: new RetryQueue(),
@@ -369,7 +369,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     clearTimers();
     stopAll();
     if (st.exam) {
-      // no marks, no sound, no buzz: the screen and the pause are the same whatever the answer
+      // no marks, no sound, no buzz: the screen and the pause are the same whatever the answer.
+      // `result` stays null, so none of the render paths that show correctness runs.
       if (settings.value.autoNext) advanceLater(EXAM_ADVANCE_MS);
       return;
     }

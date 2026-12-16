@@ -82,7 +82,7 @@ export interface TrialRec {
   probes: number; // buttons auditioned after answering
   aided?: number; // times the hint button was used before answering (then it is not a clean hit)
   autoCompared?: boolean; // the app played "your answer, then the right one" after a miss
-  exam?: boolean; // asked in 시험 모드 (since v0.12): a random question, nothing shown or played after the answer
+  exam?: boolean; // asked in 시험 모드 (since v0.12): a random question, nothing shown or played after the answer; the unaided measurement, so analyse apart from practice
   melodyKeyRank?: number;
   melodyAttempts?: number;
   glitch?: boolean; // the user reported distorted or crackling sound while this question played
@@ -139,7 +139,7 @@ export interface ChordTrialRec {
   replays: number;
   aided?: number; // times the rolled-chord hint was used before answering (then it is not a clean hit)
   autoCompared?: boolean; // the app played "your answer, then the right one" after a miss
-  exam?: boolean; // asked in 시험 모드 (since v0.12): a random question, nothing shown or played after the answer
+  exam?: boolean; // asked in 시험 모드 (since v0.12): a random question, nothing shown or played after the answer; the unaided measurement, so analyse apart from practice
   glitch?: boolean;
   glitchInfo?: unknown;
 }
