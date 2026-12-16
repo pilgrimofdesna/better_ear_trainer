@@ -47,6 +47,7 @@ export interface Settings {
   volume: number;
   fluteBreath: boolean; // breath noise in the soft flute (off since v0.6)
   autoCompare: boolean; // after a miss, play the answer given and then the right one
+  exam: boolean; // 시험 모드 (since v0.12): nothing says what the answer was or whether it was right; see session/exam.ts
 }
 
 export const DEFAULTS: Settings = {
@@ -66,6 +67,7 @@ export const DEFAULTS: Settings = {
   volume: 0.9,
   fluteBreath: false,
   autoCompare: true,
+  exam: false,
 };
 
 const KEY = 'stellar-ear.settings.v1';

@@ -100,6 +100,8 @@ button:disabled { opacity: 0.4; }
 /* ---- trainer ---- */
 .hud { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 14px; }
 .hud b { color: var(--ink); font-weight: 650; }
+/* 시험 모드: the top bar says so, in place of the score */
+.exam-tag { display: inline-block; padding: 1px 8px; border: 1px solid rgba(143, 199, 255, 0.5); border-radius: 999px; color: var(--sky); font-size: 12px; }
 
 .stage {
   flex: 1;

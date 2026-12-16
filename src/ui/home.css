@@ -28,3 +28,7 @@ button.launch-summary {
 
 .launch-opts { display: flex; flex-direction: column; gap: 12px; padding: 2px 0 14px; }
 .launch-opts[hidden] { display: none; }
+
+/* ---- home: 연습 / 시험 ---- */
+.mode-switch { display: flex; flex-direction: column; gap: 6px; }
+.mode-switch p { margin: 0; }

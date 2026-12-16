@@ -7,6 +7,7 @@ import { BlockSchedule, SELECTION_RECENCY } from '../adaptive/model';
 import { ChordModel } from '../adaptive/chord';
 import { buildChordQuestion, type ChordQuestion } from '../session/chordQuestion';
 import { noPresentation, notePlayback } from '../session/question';
+import { EXAM_ADVANCE_MS, examSlot } from '../session/exam';
 import { addFollowup, addTrial, allChordTrials, db, endSession, startSession, voidTrial, type ChordTrialRec } from '../data/db';
 import { freqOf } from '../music/theory';
 import {
@@ -65,6 +66,7 @@ export function ChordTrainer() {
 
   const r = useRef({
     sessionId: null as Promise<number> | null,
+    exam: !!settings.value.exam, // 시험 모드, fixed for the session (session/exam.ts)
     model: new ChordModel([], SELECTION_RECENCY),
     schedule: new BlockSchedule(),
     index: 0,
@@ -210,7 +212,8 @@ export function ChordTrainer() {
     if (st.asking) return; // the auto-advance timer, 다음 and Enter can all fire for one trial
     cancelAdvance();
     writeFollowup(true);
-    const question = buildChordQuestion({ s: settings.value, slot: st.schedule.next(), model: st.model, prev: st.prevQ });
+    const slot = st.schedule.next();
+    const question = buildChordQuestion({ s: settings.value, slot: st.exam ? examSlot(slot) : slot, model: st.model, prev: st.prevQ });
     st.asking = true;
     st.prevQ = question;
     st.pres = noPresentation();
@@ -245,7 +248,7 @@ export function ChordTrainer() {
     st.asking = false;
     const tSubmit = wall();
     const correct = answer === question.answerKey;
-    const cmp = !correct && (settings.value.autoCompare ?? true);
+    const cmp = !st.exam && !correct && (settings.value.autoCompare ?? true);
     const sessionId = (await st.sessionId)!;
     const rec: ChordTrialRec = {
       sessionId,
@@ -286,6 +289,7 @@ export function ChordTrainer() {
       replays: st.replays,
       ...(st.aided ? { aided: st.aided } : {}),
       ...(cmp ? { autoCompared: true } : {}),
+      ...(st.exam ? { exam: true } : {}),
       ...(st.glitch ? { glitch: true, glitchInfo: st.glitchInfo } : {}),
     };
     // save right away: from here the page can be closed at any moment
@@ -301,14 +305,19 @@ export function ChordTrainer() {
     // what the pick sounds like on this root: a merged sus plays the sus nearer to the real chord
     const chosen = soundOf(answer, question.quality, question.qualityPool);
     setPicked(answer);
+    setTally((t) => ({ n: t.n + 1, ok: t.ok + (clean ? 1 : 0), streak: clean ? t.streak + 1 : 0 }));
+    setPhase('feedback');
+    clearTimers();
+    stopAll();
+    if (st.exam) {
+      // no marks, no sound, no buzz: the screen and the pause are the same whatever the answer
+      if (settings.value.autoNext) advanceLater(EXAM_ADVANCE_MS);
+      return;
+    }
     setResult(correct);
     setCompared(cmp ? chosen : null);
     setHinted(st.aided > 0);
-    setTally((t) => ({ n: t.n + 1, ok: t.ok + (clean ? 1 : 0), streak: clean ? t.streak + 1 : 0 }));
-    setPhase('feedback');
     if (!correct) navigator.vibrate?.([25, 50, 25]);
-    clearTimers();
-    stopAll();
 
     if (correct) {
       // the chord once more, rolled quickly upward, then on to the next
@@ -336,6 +345,7 @@ export function ChordTrainer() {
     const st = r.current;
     if (!q || !q.choices.includes(a)) return;
     if (st.phase === 'feedback') {
+      if (st.exam) return; // an audition would check the answer
       // audition any chord on the question's root after answering (and stop the auto-advance)
       cancelAdvance();
       st.probes++;
@@ -363,6 +373,7 @@ export function ChordTrainer() {
     const st = r.current;
     if (!q) return;
     if (st.phase === 'feedback') {
+      if (st.exam) return; // no listening after the answer in an exam
       // after answering, replays are for listening again; don't touch the timing record,
       // count them for the followup and stop the auto-advance
       cancelAdvance();
@@ -383,7 +394,7 @@ export function ChordTrainer() {
    */
   function hint() {
     const st = r.current;
-    if (!q || (st.phase !== 'listening' && st.phase !== 'answer') || wall() < st.hintFrom) return;
+    if (!q || st.exam || (st.phase !== 'listening' && st.phase !== 'answer') || wall() < st.hintFrom) return;
     st.aided++;
     spread(q, 0.08);
     flash('힌트: 한 음씩 펼쳐 들려줘요. 맞혀도 정답으로 세지 않아요');
@@ -392,7 +403,7 @@ export function ChordTrainer() {
   /** After the answer the spread-out chord is free. */
   function spreadAgain() {
     const st = r.current;
-    if (!q || st.phase !== 'feedback') return;
+    if (!q || st.exam || st.phase !== 'feedback') return;
     cancelAdvance();
     st.postSpreads++;
     spread(q, 0.08);
@@ -485,6 +496,8 @@ export function ChordTrainer() {
     return a === q!.answerKey ? 'reveal' : '';
   };
   const susInPlay = qualitiesOf('sus', s.chord.qualities).length === 2;
+  const exam = r.current.exam;
+  const recorded = exam && phase === 'feedback'; // answered in an exam: nothing to show but the answer given
 
   return (
     <div class="page">
@@ -492,9 +505,15 @@ export function ChordTrainer() {
         <button class="link" onClick={quit}>
           ← 끝내기
         </button>
-        <span>
-          <b>{tally.n}</b> 문제 · <b>{acc}%</b> · 연속 <b>{tally.streak}</b>
-        </span>
+        {exam ? (
+          <span>
+            <span class="exam-tag">시험</span> <b>{tally.n}</b> 문제
+          </span>
+        ) : (
+          <span>
+            <b>{tally.n}</b> 문제 · <b>{acc}%</b> · 연속 <b>{tally.streak}</b>
+          </span>
+        )}
       </div>
       {q ? (
         <div class="spread small">
@@ -523,7 +542,13 @@ export function ChordTrainer() {
               조성 맥락 없이 코드 하나만 울려요. 어떤 코드인지 고르세요.
               {susInPlay && (s.chord.splitSus ? ' sus4와 sus2는 따로 답해요.' : ' sus4와 sus2는 둘 다 sus로 답해요.')}
               <br />
-              긴가민가하면 찍지 말고 다시 듣거나 힌트를 쓰세요.{(s.autoCompare ?? true) && ' 틀리면 고른 코드와 정답을 이어서 들려줘요.'}
+              {exam ? (
+                '시험이에요. 정답도, 맞았는지도 알려 주지 않고 힌트도 없어요. 문제는 모두 랜덤으로 나와요.'
+              ) : (
+                <>
+                  긴가민가하면 찍지 말고 다시 듣거나 힌트를 쓰세요.{(s.autoCompare ?? true) && ' 틀리면 고른 코드와 정답을 이어서 들려줘요.'}
+                </>
+              )}
             </p>
             <button class="primary" disabled={phase === 'loading'} onClick={() => next()}>
               {phase === 'loading' ? '기록 불러오는 중…' : '첫 문제 듣기'}
@@ -531,10 +556,12 @@ export function ChordTrainer() {
           </>
         ) : (
           <>
-            <div class={`orb ${hearing ? 'listening' : ''} ${done ? (result ? 'good' : 'bad') : ''}`}>{done ? real!.name : hearing ? '♪' : '?'}</div>
+            <div class={`orb ${hearing ? 'listening' : ''} ${done ? (result ? 'good' : 'bad') : ''}`}>{recorded ? '·' : done ? real!.name : hearing ? '♪' : '?'}</div>
             {/* three fixed lines, so the orb stays put between listening and feedback */}
             <div class="feedback lines">
-              {done ? (
+              {recorded ? (
+                <div>{picked ? `내 답 ${CHORD_NAMES[picked]} · 기록했어요` : '기록했어요'}</div>
+              ) : done ? (
                 <>
                   <div class={result ? '' : 'answer'}>
                     {result ? `정답${hinted ? ' (힌트 사용)' : ''}` : `정답은 ${real!.name}`}
@@ -560,22 +587,25 @@ export function ChordTrainer() {
       {q && phase !== 'ready' && (
         <>
           <div class="controls">
-            <button class={phase === 'feedback' ? '' : 'wide'} onClick={replay}>
-              다시 듣기
-            </button>
+            {/* an exam has no listening after the answer and no hint */}
+            {!recorded && (
+              <button class={phase === 'feedback' ? '' : 'wide'} onClick={replay}>
+                다시 듣기
+              </button>
+            )}
             {phase === 'feedback' ? (
               <>
-                <button onClick={spreadAgain}>펼쳐 듣기</button>
+                {!exam && <button onClick={spreadAgain}>펼쳐 듣기</button>}
                 <button class="primary" onClick={() => next()}>
                   다음
                 </button>
               </>
             ) : (
-              <button onClick={hint}>힌트</button>
+              !exam && <button onClick={hint}>힌트</button>
             )}
           </div>
           {phase === 'feedback' ? (
-            <div class="caption">{heard ? `♪ ${describe(heard.quality, heard.inversion)}` : '버튼을 누르면 같은 근음으로 그 코드가 들려요'}</div>
+            <div class="caption">{exam ? '' : heard ? `♪ ${describe(heard.quality, heard.inversion)}` : '버튼을 누르면 같은 근음으로 그 코드가 들려요'}</div>
           ) : (
             <div class="controls minor">
               <button class="ghost" onClick={skip}>
@@ -589,6 +619,8 @@ export function ChordTrainer() {
                 <button
                   key={a}
                   class={`deg ${mark(a)}`}
+                  style={recorded ? { opacity: '0.45' } : undefined}
+                  aria-disabled={recorded}
                   aria-label={CHORD_NAMES[a]}
                   // fire on touch-down for accurate response times
                   onPointerDown={(e) => {

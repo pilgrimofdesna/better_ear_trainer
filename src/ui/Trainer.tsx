@@ -5,6 +5,7 @@ import { skyFlash } from './sky';
 import { rememberExercise, settings } from '../settings';
 import { audio, audioDiag, playEvents, setDrone, stopAll, wallClock, setVolume } from '../audio/engine';
 import { buildQuestion, noPresentation, notePlayback, type Question } from '../session/question';
+import { EXAM_ADVANCE_MS, examSlot } from '../session/exam';
 import { BlockSchedule, RetryQueue, SELECTION_RECENCY, WeaknessModel, withHints } from '../adaptive/model';
 import { addFollowup, addTrial, allTrials, db, endSession, startSession, voidTrial, type DegreeExercise, type TrialRec } from '../data/db';
 import { type Mode, SCALES, labelFor, freqOf, pc, resolutionPath } from '../music/theory';
@@ -65,6 +66,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
 
   const r = useRef({
     sessionId: null as Promise<number> | null,
+    exam: !!settings.value.exam, // 시험 모드, fixed for the session (session/exam.ts)
     model: new WeaknessModel([], 150, SELECTION_RECENCY),
     schedule: new BlockSchedule(),
     retries: new RetryQueue(),
@@ -225,10 +227,11 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     if (st.asking) return; // the auto-advance timer, 다음 and Enter can all fire for one trial
     cancelAdvance();
     writeFollowup(true);
+    const slot = st.schedule.next();
     const question = buildQuestion({
       exercise,
       s: settings.value,
-      slot: st.schedule.next(),
+      slot: st.exam ? examSlot(slot) : slot,
       model: st.model,
       index: st.index,
       prevRef: st.prevQ,
@@ -282,7 +285,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     const answerSemis = question.target.map((_, i) => (asked.includes(i) ? answer[i] + 12 * ((st.blocks[asked.indexOf(i)] ?? 0) - anchor) : null));
     const octaveOk = question.target.map((t, i) => correct[i] && (!question.octave || answerSemis[i] === t - base));
     const allCorrect = asked.every((i) => octaveOk[i]);
-    const cmp = !allCorrect && (settings.value.autoCompare ?? true);
+    const cmp = !st.exam && !allCorrect && (settings.value.autoCompare ?? true);
     const sessionId = (await st.sessionId)!;
     const rec: TrialRec = {
       sessionId,
@@ -334,6 +337,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       probes: 0, // listening after the answer goes into a followup record
       ...(st.aided ? { aided: st.aided } : {}),
       ...(cmp ? { autoCompared: true } : {}),
+      ...(st.exam ? { exam: true } : {}),
       melodyKeyRank: question.melodyKeyRank,
       melodyAttempts: question.melodyAttempts,
       ...(st.glitch ? { glitch: true, glitchInfo: st.glitchInfo } : {}),
@@ -347,26 +351,32 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     st.model.add(rec);
     st.answer = answer;
     st.answerSemis = question.octave ? answerSemis : [];
-    // a missed degree comes back a few questions later in another key
+    // a missed degree comes back a few questions later in another key (not in an exam: its
+    // questions are all random, and a re-ask would say which answer was wrong)
     const missed = asked.find((i) => !correct[i]);
-    if (missed !== undefined) {
+    if (!st.exam && missed !== undefined) {
       const cond = exercise === 'single' ? { register: question.registerOctave, timbre: question.timbre } : {};
       st.retries.miss(question.mode, pc(question.target[missed]), st.index, cond);
-    } else if (question.biasPattern?.startsWith('retry:') && !st.aided) {
+    } else if (!st.exam && question.biasPattern?.startsWith('retry:') && !st.aided) {
       st.retries.pass(question.mode, +question.biasPattern.split(':')[2], st.index);
     }
     st.lastSubmit = tSubmit;
     st.index++;
     st.prevTargetPc = pc(question.target[question.target.length - 1]);
     const clean = allCorrect && !st.aided;
+    setTally((t) => ({ n: t.n + 1, ok: t.ok + (clean ? 1 : 0), streak: clean ? t.streak + 1 : 0 }));
+    setPhase('feedback');
+    clearTimers();
+    stopAll();
+    if (st.exam) {
+      // no marks, no sound, no buzz: the screen and the pause are the same whatever the answer
+      if (settings.value.autoNext) advanceLater(EXAM_ADVANCE_MS);
+      return;
+    }
     setResult(correct);
     setOctOk(question.octave ? octaveOk : null);
     setCompared(cmp);
-    setTally((t) => ({ n: t.n + 1, ok: t.ok + (clean ? 1 : 0), streak: clean ? t.streak + 1 : 0 }));
-    setPhase('feedback');
     if (!allCorrect) navigator.vibrate?.([25, 50, 25]);
-    clearTimers();
-    stopAll();
 
     if (exercise === 'single') {
       const target = question.target[0];
@@ -419,6 +429,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     const st = r.current;
     if (!q) return;
     if (st.phase === 'feedback') {
+      if (st.exam) return; // an audition would check the answer
       // audition any degree in the current key after answering (and stop the auto-advance)
       cancelAdvance();
       st.probes++;
@@ -445,6 +456,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     const st = r.current;
     if (!q) return;
     if (st.phase === 'feedback') {
+      if (st.exam) return; // no listening after the answer in an exam
       // after answering, replays are for listening again; don't touch the timing record,
       // count them for the followup and stop the auto-advance
       cancelAdvance();
@@ -472,7 +484,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
    */
   function hint() {
     const st = r.current;
-    if (!q || (st.phase !== 'listening' && st.phase !== 'answer')) return;
+    if (!q || st.exam || (st.phase !== 'listening' && st.phase !== 'answer')) return;
     st.aided++;
     const step = 0.34;
     const line = q.exercise === 'single' ? { events: [] as NoteEvent[], length: 0 } : lineEvents(q, q.target.slice(0, -1));
@@ -532,7 +544,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
   /** Dictation feedback: play the user's answer in the melody's own registers, or the melody. */
   function playLine(which: 'answer' | 'target') {
     const st = r.current;
-    if (!q || st.phase !== 'feedback') return;
+    if (!q || st.exam || st.phase !== 'feedback') return;
     cancelAdvance();
     st.probes++;
     const { events } = lineEvents(q, which === 'target' ? q.target : answerLine(q, st.answer));
@@ -582,6 +594,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
   const askedResult = result ? asked.map((i) => (octOk ? octOk[i] : result[i])) : null;
   const octMark = (rel: number) => (rel > 0 ? '▴'.repeat(rel) : rel < 0 ? '▾'.repeat(-rel) : '');
   const anchorBlock = asked.includes(0) ? (blocks[0] ?? 0) : 0;
+  const exam = r.current.exam;
+  const recorded = exam && phase === 'feedback'; // answered in an exam: nothing to show but the answer given
 
   return (
     <div class="page">
@@ -589,9 +603,15 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
         <button class="link" onClick={quit}>
           ← 끝내기
         </button>
-        <span>
-          <b>{tally.n}</b> 문제 · <b>{acc}%</b> · 연속 <b>{tally.streak}</b>
-        </span>
+        {exam ? (
+          <span>
+            <span class="exam-tag">시험</span> <b>{tally.n}</b> 문제
+          </span>
+        ) : (
+          <span>
+            <b>{tally.n}</b> 문제 · <b>{acc}%</b> · 연속 <b>{tally.streak}</b>
+          </span>
+        )}
       </div>
       {q ? (
         <div class="spread small">
@@ -619,7 +639,9 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
               <br />
               조성 맥락을 듣고 {exercise === 'single' ? '마지막 음이' : '멜로디의 각 음이'} 몇 도인지 고르세요.
               <br />
-              긴가민가하면 찍지 말고 힌트를 쓰세요. 틀리면 고른 음과 정답을 이어서 들려줘요.
+              {exam
+                ? '시험이에요. 정답도, 맞았는지도 알려 주지 않고 힌트도 없어요. 문제는 모두 랜덤으로 나와요.'
+                : '긴가민가하면 찍지 말고 힌트를 쓰세요. 틀리면 고른 음과 정답을 이어서 들려줘요.'}
             </p>
             <button class="primary" disabled={phase === 'loading'} onClick={() => next()}>
               {phase === 'loading' ? '기록 불러오는 중…' : '첫 문제 듣기'}
@@ -628,18 +650,20 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
         ) : exercise === 'single' ? (
           <>
             <div class={`orb ${hearing ? 'listening' : ''} ${result ? (result[0] ? 'good' : 'bad') : ''}`}>
-              {result && q ? name(q.target[0]) : hearing ? '♪' : '?'}
+              {recorded ? '·' : result && q ? name(q.target[0]) : hearing ? '♪' : '?'}
             </div>
             <div class="feedback">
-              {result
-                ? result[0]
-                  ? '정답'
-                  : compared
-                    ? `정답은 ${name(q!.target[0])}. 고른 음 → 정답 → 해결 순서로 들려요`
-                    : `정답은 ${name(q!.target[0])}였어요. 버튼을 눌러 비교해 보세요`
-                : hearing
-                  ? '듣는 중'
-                  : '몇 도일까요?'}
+              {recorded
+                ? `내 답 ${name(input[0])} · 기록했어요`
+                : result
+                  ? result[0]
+                    ? '정답'
+                    : compared
+                      ? `정답은 ${name(q!.target[0])}. 고른 음 → 정답 → 해결 순서로 들려요`
+                      : `정답은 ${name(q!.target[0])}였어요. 버튼을 눌러 비교해 보세요`
+                  : hearing
+                    ? '듣는 중'
+                    : '몇 도일까요?'}
             </div>
           </>
         ) : (
@@ -685,19 +709,21 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
               })}
             </div>
             <div class="feedback">
-              {askedResult
-                ? askedResult.every(Boolean)
-                  ? '모두 정답'
-                  : `${askedResult.filter(Boolean).length} / ${askedResult.length} 정답 · 작은 금색이 정답${compared ? ' · 내 답 → 정답 순서로 들려요' : ''}`
-                : hearing
-                  ? '듣는 중'
-                  : asked.length < q!.target.length
-                    ? q!.octave
-                      ? '마지막 음만 답하세요 (첫 음이 가운데 옥타브)'
-                      : '마지막 음만 답하세요'
-                    : q!.octave
-                      ? '순서대로, 옥타브까지 입력하세요 (건반을 좌우로 넘겨요)'
-                      : '순서대로 입력하세요'}
+              {recorded
+                ? '기록했어요'
+                : askedResult
+                  ? askedResult.every(Boolean)
+                    ? '모두 정답'
+                    : `${askedResult.filter(Boolean).length} / ${askedResult.length} 정답 · 작은 금색이 정답${compared ? ' · 내 답 → 정답 순서로 들려요' : ''}`
+                  : hearing
+                    ? '듣는 중'
+                    : asked.length < q!.target.length
+                      ? q!.octave
+                        ? '마지막 음만 답하세요 (첫 음이 가운데 옥타브)'
+                        : '마지막 음만 답하세요'
+                      : q!.octave
+                        ? '순서대로, 옥타브까지 입력하세요 (건반을 좌우로 넘겨요)'
+                        : '순서대로 입력하세요'}
             </div>
             {askedResult && !askedResult.every(Boolean) && (
               <div class="row">
@@ -712,9 +738,10 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       {q && phase !== 'ready' && (
         <>
           <div class="controls">
-            <button onClick={() => replay(false)}>다시 듣기</button>
-            <button onClick={() => replay(true)}>맥락부터</button>
-            {phase !== 'feedback' && (
+            {/* an exam has no listening after the answer and no hint */}
+            {!recorded && <button onClick={() => replay(false)}>다시 듣기</button>}
+            {!recorded && <button onClick={() => replay(true)}>맥락부터</button>}
+            {phase !== 'feedback' && !exam && (
               <button onClick={hint} disabled={phase === 'context'}>
                 힌트
               </button>
@@ -743,7 +770,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
             tonicPc={q.tonicPc}
             onPick={pick}
             marks={marks}
-            disabled={phase === 'context'}
+            disabled={phase === 'context' || recorded}
             octaves={q.octave ? [-1, 0, 1] : undefined}
             resetKey={q}
           />

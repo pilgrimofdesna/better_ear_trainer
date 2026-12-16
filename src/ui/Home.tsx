@@ -126,6 +126,7 @@ function ChordOptions() {
  */
 function Launcher({ which, title, summary, children }: { which: Exercise; title: string; summary: string; children: ComponentChildren }) {
   const open = settings.value.homeOpen === which; // undefined in settings saved before v0.11: every card closed
+  const exam = !!settings.value.exam;
   const optionsId = `home-options-${which}`;
   const start = () => {
     audio(); // unlock audio inside the tap
@@ -135,8 +136,8 @@ function Launcher({ which, title, summary, children }: { which: Exercise; title:
     <div class="card launcher">
       <div class="spread">
         <h2>{title}</h2>
-        <button class="primary" aria-label={`${title} 시작`} onClick={start}>
-          시작
+        <button class="primary" aria-label={`${title} ${exam ? '시험 ' : ''}시작`} onClick={start}>
+          {exam ? '시험 시작' : '시작'}
         </button>
       </div>
       <button
@@ -157,6 +158,32 @@ function Launcher({ which, title, summary, children }: { which: Exercise; title:
   );
 }
 
+/**
+ * 연습 or 시험, for whichever exercise is started next. An exam says nothing about the
+ * answers and asks only random questions (session/exam.ts has the whole list).
+ */
+function ModeSwitch() {
+  const exam = !!settings.value.exam;
+  return (
+    <div class="mode-switch">
+      <div class="row" role="group" aria-label="풀이 방식">
+        <button class={`chip ${exam ? '' : 'on'}`} aria-pressed={exam ? 'false' : 'true'} onClick={() => patch((s) => (s.exam = false))}>
+          연습
+        </button>
+        <button class={`chip ${exam ? 'on' : ''}`} aria-pressed={exam ? 'true' : 'false'} onClick={() => patch((s) => (s.exam = true))}>
+          시험
+        </button>
+      </div>
+      {/* two lines either way, so the cards below stay put when the mode changes */}
+      <p class="muted small">
+        {exam ? '정답도, 맞았는지도 알려 주지 않아요.' : '답하면 정답을 알려 주고,'}
+        <br />
+        {exam ? '힌트 없이 모두 랜덤으로 나와요.' : '약점을 골라 더 자주 내요.'}
+      </p>
+    </div>
+  );
+}
+
 export function Home() {
   const s = settings.value;
   return (
@@ -168,6 +195,8 @@ export function Home() {
           <div class="sub">기능 청음 · 조성 안에서 음의 자리를 듣기</div>
         </div>
       </div>
+
+      <ModeSwitch />
 
       <Launcher which="single" title="개별 음 맞추기" summary={singleSummary(s)}>
         <ExerciseOptions which="single" />

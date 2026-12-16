@@ -6,7 +6,7 @@ import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
 import type { ChordAnswer, ChordPlay, Quality } from '../music/chords';
 
-export const APP_VERSION = '0.11.0';
+export const APP_VERSION = '0.12.0';
 
 /** The degree exercises: a key context, then notes to place in that key. */
 export type DegreeExercise = 'single' | 'dictation';
@@ -82,6 +82,7 @@ export interface TrialRec {
   probes: number; // buttons auditioned after answering
   aided?: number; // times the hint button was used before answering (then it is not a clean hit)
   autoCompared?: boolean; // the app played "your answer, then the right one" after a miss
+  exam?: boolean; // asked in 시험 모드 (since v0.12): a random question, nothing shown or played after the answer
   melodyKeyRank?: number;
   melodyAttempts?: number;
   glitch?: boolean; // the user reported distorted or crackling sound while this question played
@@ -138,6 +139,7 @@ export interface ChordTrialRec {
   replays: number;
   aided?: number; // times the rolled-chord hint was used before answering (then it is not a clean hit)
   autoCompared?: boolean; // the app played "your answer, then the right one" after a miss
+  exam?: boolean; // asked in 시험 모드 (since v0.12): a random question, nothing shown or played after the answer
   glitch?: boolean;
   glitchInfo?: unknown;
 }
