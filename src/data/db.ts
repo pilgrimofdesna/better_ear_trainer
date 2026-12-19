@@ -6,7 +6,7 @@ import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
 import type { ChordAnswer, ChordPlay, Quality } from '../music/chords';
 
-export const APP_VERSION = '0.13.0';
+export const APP_VERSION = '0.13.1';
 
 /** The degree exercises: a key context, then notes to place in that key. */
 export type DegreeExercise = 'single' | 'dictation';

@@ -863,7 +863,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
             </div>
           )}
           {keys ? (
-            <PianoPad onKey={pickKey} marks={pianoMarks} disabled={phase === 'context' || recorded} show={sounding} resetKey={q} />
+            <PianoPad onKey={pickKey} marks={pianoMarks} disabled={phase === 'context' || recorded} show={sounding} question={q} />
           ) : (
           <DegreePad
             choices={q.choiceSet}
