@@ -261,3 +261,41 @@ div.deg.off { border: 1px dashed var(--line); border-radius: 12px; opacity: 0.45
 .octblock .pad.keys .deg.acc { height: 48px; font-size: 16px; }
 .slot.half { border-color: #ffc878; color: #ffc878; }
 .slot .om { font-size: 12px; margin-left: 1px; }
+
+/* ---- piano keyboard: three octaves, swiped sideways ---- */
+/* Out to the screen's edges. 7.6 white keys in view: an octave, and a part of the next key to
+   show that there is more. Widths of the black keys come from session/keyboard.ts. */
+.piano { margin: 0 -16px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+.piano-in { width: calc(100% * 21 / 7.6); }
+.piano-octs { display: grid; grid-template-columns: repeat(3, 1fr); font-size: 12px; color: var(--muted); text-align: center; }
+.piano-octs span { padding: 3px 0; }
+.piano-octs span:nth-child(1) { background: rgba(150, 110, 230, 0.25); }
+.piano-octs span:nth-child(2) { background: rgba(143, 199, 255, 0.16); }
+.piano-octs span:nth-child(3) { background: rgba(246, 215, 122, 0.2); }
+.piano-keys { position: relative; height: 176px; }
+.pkey {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  min-height: 0;
+  padding: 0 0 10px;
+  border-radius: 0 0 7px 7px;
+  font-size: 16px;
+  font-weight: 700;
+  touch-action: pan-x;
+}
+.pkey.white { height: 100%; background: #dfe4f5; border: 1px solid #4a5378; border-top: none; color: #1a2142; }
+.pkey.black { height: 63%; z-index: 1; background: #10152b; border: 1px solid #05070f; border-top: none; color: var(--ink); font-size: 13px; }
+.pkey.white:active { background: #b9c6ea; }
+.pkey.black:active { background: #3a4570; }
+.pkey.do { background: var(--gold); box-shadow: 0 0 22px var(--gold-glow); }
+.pkey.lit { background: #9ccfff; color: #10152b; }
+.pkey.good { background: var(--gold); color: #10152b; }
+.pkey.reveal { background: #f3e3ae; color: #10152b; box-shadow: inset 0 0 0 3px var(--gold); }
+.pkey.half { background: #ffc878; color: #10152b; }
+.pkey.bad { background: var(--bad); color: #10152b; }
+.pkey.mine { background: #aab4d6; color: #10152b; }
+/* stands where the buttons come and go, so nothing under it moves */
+.note-row { min-height: 24px; }

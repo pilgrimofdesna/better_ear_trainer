@@ -13,9 +13,9 @@ android {
     defaultConfig {
         applicationId "io.github.pilgrimofdesna.stellarear"
         minSdkVersion rootProject.ext.minSdkVersion
-        // Stellar Ear 0.12.0. versionCode = major*10000 + minor*100 + patch, so it only ever grows.
-        versionCode 1200
-        versionName "0.12.0"
+        // Stellar Ear 0.13.0. versionCode = major*10000 + minor*100 + patch, so it only ever grows.
+        versionCode 1300
+        versionName "0.13.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

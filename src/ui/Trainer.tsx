@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { go } from './App';
 import { DegreePad, type PadMark } from './DegreePad';
+import { PianoPad, type PianoMark } from './PianoPad';
 import { skyFlash } from './sky';
 import { rememberExercise, settings } from '../settings';
 import { audio, audioDiag, playEvents, setDrone, stopAll, wallClock, setVolume } from '../audio/engine';
 import { buildQuestion, noPresentation, notePlayback, type Question } from '../session/question';
 import { EXAM_ADVANCE_MS, examSlot } from '../session/exam';
+import { KEYBOARD_KEYS, KEY_RUN, keyOf, semiOf } from '../session/keyboard';
 import { BlockSchedule, RetryQueue, SELECTION_RECENCY, WeaknessModel, withHints } from '../adaptive/model';
 import { addFollowup, addTrial, allTrials, db, endSession, startSession, voidTrial, type DegreeExercise, type TrialRec } from '../data/db';
 import { type Mode, SCALES, labelFor, freqOf, pc, resolutionPath } from '../music/theory';
@@ -61,12 +63,15 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
   const [result, setResult] = useState<boolean[] | null>(null);
   const [compared, setCompared] = useState(false);
   const [blocks, setBlocks] = useState<number[]>([]); // octave block of each entered answer
+  const [doLit, setDoLit] = useState(false); // keyboard: do glows while the key context plays
+  const [lit, setLit] = useState<number | null>(null); // keyboard, after the answer: the note sounding now (semitones from do)
   const [octOk, setOctOk] = useState<boolean[] | null>(null); // octave mode: degree and octave both right
   const [tally, setTally] = useState({ n: 0, ok: 0, streak: 0 });
 
   const r = useRef({
     sessionId: null as Promise<number> | null,
     exam: !!settings.value.exam, // 시험 모드 (session/exam.ts): read once, so a session is all practice or all exam
+    keys: !!settings.value[exercise].keys, // answered on the piano keyboard (session/keyboard.ts), for the whole session
     model: new WeaknessModel([], 150, SELECTION_RECENCY),
     schedule: new BlockSchedule(),
     retries: new RetryQueue(),
@@ -92,9 +97,10 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     history: [] as TrialRec[], // what the weakness model is built from (this exercise, not withdrawn)
     last: null as { trialId: Promise<number>; sessionId: number; rec: TrialRec; voided: boolean } | null,
     timers: [] as number[], // phase timers of the current playback
+    heard: false, // the target sounded before the playback now running
+    hintEnd: 0, // when the hint stops sounding (audio clock)
+    lights: [] as number[], // keyboard: timers of the keys lighting up with the sound
     advance: 0, // pending auto-advance to the next question
-    glitch: false, // sound problem reported during the current question
-    glitchInfo: null as unknown,
     droneOn: null as { hz: number; level: number } | null,
     // handlers read these, not the render's copies, so a tap landing before a re-render
     // (e.g. right after 다음 or the auto-advance) can't act on the previous question's state
@@ -124,9 +130,32 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     clearTimeout(r.current.advance);
     r.current.advance = 0;
   };
+  const clearLights = () => {
+    r.current.lights.forEach(clearTimeout);
+    r.current.lights = [];
+    setLit(null);
+    setDoLit(false);
+  };
+  /**
+   * Sound after the answer. On the keyboard each note also lights the key it lies on: the
+   * link from a heard note to its key is what that way of answering is for.
+   */
+  const playAfter = (question: Question, events: NoteEvent[], opts: { delay: number; keep?: boolean }) => {
+    clearLights();
+    const res = playEvents(events, question.tonicHz, question.timbre, { ...opts, sustainTimbre: 'pad' });
+    if (question.keyRun === undefined) return res;
+    const now = wall();
+    for (const e of events) {
+      if (e.sustain) continue; // the soft tonic between melody notes is not part of the line
+      const on = wallClock(res.start + e.t) - now;
+      r.current.lights.push(window.setTimeout(() => setLit(e.semi), Math.max(0, on)));
+      r.current.lights.push(window.setTimeout(() => setLit((x) => (x === e.semi ? null : x)), Math.max(0, on) + e.dur * 1000 - 30));
+    }
+    return res;
+  };
   const advanceLater = (ms: number) => {
     cancelAdvance();
-    r.current.advance = window.setTimeout(next, ms);
+    r.current.advance = window.setTimeout(() => next(), ms);
   };
 
   /**
@@ -167,7 +196,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       .catch(() => {});
     Promise.all([allTrials(), db.sessions.toArray().catch(() => [])])
       .then(([ts, ss]) => {
-        r.current.history = withHints(ts, ss).filter((t) => t.exercise === exercise);
+        // pad and keyboard answers never mix: finding the key is a skill of its own
+        r.current.history = withHints(ts, ss).filter((t) => t.exercise === exercise && !!t.keyboard === r.current.keys);
         r.current.model = new WeaknessModel(r.current.history, 150, SELECTION_RECENCY);
       })
       .catch(() => {})
@@ -190,6 +220,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       document.removeEventListener('visibilitychange', onVisibility);
       removeEventListener('pagehide', onHide);
       clearTimers();
+      clearLights();
       cancelAdvance();
       stopAll();
       setDrone(null);
@@ -201,6 +232,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
   function play(question: Question, withContext: boolean) {
     const st = r.current;
     clearTimers();
+    clearLights();
     stopAll();
     audio();
     let delay = 0.12;
@@ -210,19 +242,30 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       delay += ctxPhrase.length + 0.3;
     }
     const { events, first, last } = questionEvents(question);
-    const res = playEvents(events, question.tonicHz, question.timbre, { delay, keep: true, sustainTimbre: 'pad' });
+    // most keyboard questions come without a context, and then need the lead that wakes earbuds (keep skips it)
+    const keep = !!ctxPhrase || !st.keys;
+    const res = playEvents(events, question.tonicHz, question.timbre, { delay, keep, sustainTimbre: 'pad' });
     const now = wall();
     const start = wallClock(res.start + first);
     const end = wallClock(res.start + last);
     // replays are logged in tPlays; tAudioStart/End stay on the first presentation
     st.pres = notePlayback(st.pres, now, start, end);
-    const heard = st.pres.tPlays.length > 1; // the target already sounded in an earlier playback
+    st.heard = st.pres.tPlays.length > 1; // the target already sounded in an earlier playback
+    st.hintEnd = 0;
+    // keyboard: no answering while do glows, not even a note remembered from an earlier playback
+    const heard = st.heard && !(st.keys && ctxPhrase);
     setPhase(heard ? 'listening' : 'context');
     if (!heard) later(Math.max(0, start - now), () => st.phase === 'context' && setPhase('listening'));
     later(Math.max(0, end - now), () => st.phase === 'listening' && setPhase('answer'));
+    if (question.keyRun !== undefined) {
+      // do goes dark a moment before the question, so the answer isn't counted up from it
+      const dark = start - now - 1000 * first - 250;
+      setDoLit(!!ctxPhrase && dark > 0);
+      if (ctxPhrase) later(Math.max(0, dark), () => setDoLit(false));
+    }
   }
 
-  function next() {
+  function next(cutContext: ContextPhrase | null = null) {
     const st = r.current;
     if (st.asking) return; // the auto-advance timer, 다음 and Enter can all fire for one trial
     cancelAdvance();
@@ -238,6 +281,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       prevTargetPc: st.prevTargetPc,
       prev: st.prevQ,
       retries: st.retries,
+      cutContext,
     });
     st.asking = true;
     st.contextPlayed = !!question.context;
@@ -255,8 +299,6 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     st.probes = 0;
     st.postReplays = 0;
     st.postContextReplays = 0;
-    st.glitch = false;
-    st.glitchInfo = null;
     st.tPresented = wall();
     setQ(question);
     setInputs([]);
@@ -281,7 +323,9 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     // Octave mode: the first answer may sit in any octave block and anchors the rest; a note
     // is fully right when its degree is right and it is in the right octave from there.
     const base = 12 * Math.floor(question.target[0] / 12);
-    const anchor = asked.includes(0) ? (st.blocks[0] ?? 0) : 0;
+    // On the keyboard a key is a pitch, so nothing is anchored: every note has one right key.
+    const keys = question.keyRun !== undefined;
+    const anchor = !keys && asked.includes(0) ? (st.blocks[0] ?? 0) : 0;
     const answerSemis = question.target.map((_, i) => (asked.includes(i) ? answer[i] + 12 * ((st.blocks[asked.indexOf(i)] ?? 0) - anchor) : null));
     const octaveOk = question.target.map((t, i) => correct[i] && (!question.octave || answerSemis[i] === t - base));
     const allCorrect = asked.every((i) => octaveOk[i]);
@@ -323,6 +367,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       // the first-note hint shows slot 0's answer, so that note had no real choice
       hinted: exercise === 'dictation' && settings.value.dictation.firstHint && asked.includes(0) ? [0] : [],
       unasked: question.unasked,
+      ...(keys ? { keyboard: true, keyRun: question.keyRun, answerSemis } : {}),
       ...(question.octave ? { octaveMode: true, answerSemis, octaveOk } : {}),
       tPresented: st.tPresented,
       tAudioStart: st.pres.tAudioStart,
@@ -340,7 +385,6 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       ...(st.exam ? { exam: true } : {}),
       melodyKeyRank: question.melodyKeyRank,
       melodyAttempts: question.melodyAttempts,
-      ...(st.glitch ? { glitch: true, glitchInfo: st.glitchInfo } : {}),
     };
     // save right away: from here the page can be closed at any moment
     const trialId = addTrial(rec);
@@ -350,7 +394,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     st.history.push(rec);
     st.model.add(rec);
     st.answer = answer;
-    st.answerSemis = question.octave ? answerSemis : [];
+    st.answerSemis = question.octave || keys ? answerSemis : [];
     // a missed degree comes back a few questions later in another key (not in an exam: its
     // questions are all random, and a re-ask would say which answer was wrong)
     const missed = asked.find((i) => !correct[i]);
@@ -367,6 +411,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     setTally((t) => ({ n: t.n + 1, ok: t.ok + (clean ? 1 : 0), streak: clean ? t.streak + 1 : 0 }));
     setPhase('feedback');
     clearTimers();
+    clearLights();
     stopAll();
     if (st.exam) {
       // no marks, no sound, no buzz: the screen and the pause are the same whatever the answer.
@@ -379,6 +424,11 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     setCompared(cmp);
     if (!allCorrect) navigator.vibrate?.([25, 50, 25]);
 
+    // the key just pressed sounds first, as on a piano
+    const line = keys ? answerLine(question, answer) : [];
+    const pressed: NoteEvent[] = keys ? [{ semi: line[asked[asked.length - 1]], t: 0, dur: 0.6, vel: 0.7 }] : [];
+    const from = keys ? 0.8 : 0;
+
     if (exercise === 'single') {
       const target = question.target[0];
       setMarks(allCorrect ? { [answer[0]]: 'good' } : { [answer[0]]: 'bad', [pc(target)]: 'reveal' });
@@ -388,31 +438,34 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       const step = 0.34;
       const events: NoteEvent[] = [];
       let t = 0;
-      if (cmp) {
-        events.push({ semi: nearest(answer[0], target), t, dur: 0.7, vel: 0.6 });
+      const both = cmp || (keys && line[0] !== target); // a pressed key is always heard, also one in another octave
+      if (both) {
+        events.push({ semi: keys ? line[0] : nearest(answer[0], target), t, dur: 0.7, vel: 0.6 });
         t += 1.0;
       }
       path.forEach((semi, i) => {
-        const hold = cmp && i === 0;
+        const hold = both && i === 0;
         events.push({ semi, t, dur: i === path.length - 1 ? 1.0 : hold ? 0.7 : step, vel: 0.6 });
         t += hold ? 0.85 : step;
       });
-      const res = playEvents(events, question.tonicHz, question.timbre, { delay: 0.15 });
+      const res = playAfter(question, events, { delay: keys ? 0.02 : 0.15 });
       if (allCorrect) {
         skyFlash();
         if (settings.value.autoNext) advanceLater((res.end - audio().currentTime) * 1000 + 250);
       }
     } else if (allCorrect) {
       skyFlash();
-      // a short tonic "landing" then move on
-      playEvents([{ semi: 0, t: 0, dur: 0.8, vel: 0.5 }], question.tonicHz, question.timbre, { delay: 0.1 });
-      if (settings.value.autoNext) advanceLater(1300);
+      // a short tonic "landing" then move on (on the keyboard, the do next to where the line ended)
+      const home = keys ? nearest(0, question.target[question.target.length - 1]) : 0;
+      playAfter(question, [...pressed, { semi: home, t: from, dur: 0.8, vel: 0.5 }], { delay: keys ? 0.02 : 0.1 });
+      if (settings.value.autoNext) advanceLater(1300 + 1000 * from);
     } else if (cmp) {
       // the line as answered, then the line as it was
-      const mine = lineEvents(question, answerLine(question, answer));
-      const real = lineEvents(question, question.target, mine.length + 0.5);
-      playEvents([...mine.events, ...real.events], question.tonicHz, question.timbre, { delay: 0.2, sustainTimbre: 'pad' });
-    }
+      const gap = keys ? from + 0.2 : 0;
+      const mine = lineEvents(question, answerLine(question, answer), gap);
+      const real = lineEvents(question, question.target, gap + mine.length + 0.5);
+      playAfter(question, [...pressed, ...mine.events, ...real.events], { delay: keys ? 0.02 : 0.2 });
+    } else if (keys) playAfter(question, pressed, { delay: 0.02 });
   }
 
   /** The melody with the user's answers in place, each put in the octave nearest the real note. */
@@ -421,7 +474,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     const base = 12 * Math.floor(question.target[0] / 12);
     return question.target.map((t, i) => {
       if (answer[i] < 0) return t;
-      const exact = question.octave ? st.answerSemis[i] : null; // octave mode: play it where it was put
+      const exact = st.answerSemis[i]; // octave mode and keyboard: play it where it was put
       return exact !== null && exact !== undefined ? exact + base : nearest(answer[i], t);
     });
   };
@@ -434,8 +487,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       // audition any degree in the current key after answering (and stop the auto-advance)
       cancelAdvance();
       st.probes++;
-      const oct = q.exercise === 'single' ? q.registerOctave : q.octave ? Math.floor(q.target[0] / 12) + block : 0;
-      playEvents([{ semi: p + 12 * oct, t: 0, dur: 0.8, vel: 0.7 }], q.tonicHz, q.timbre, { delay: 0.01 });
+      const oct = q.keyRun !== undefined || q.octave ? Math.floor(q.target[0] / 12) + block : q.exercise === 'single' ? q.registerOctave : 0;
+      playAfter(q, [{ semi: p + 12 * oct, t: 0, dur: 0.8, vel: 0.7 }], { delay: 0.01 });
       return;
     }
     if (st.phase !== 'listening' && st.phase !== 'answer') return; // nothing to answer before the target sounds
@@ -444,14 +497,29 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     const nextInput = [...st.input, p];
     setInputs(nextInput, [...st.blocks, block]);
     if (nextInput.length >= askedOf(q).length) void submit(q, nextInput);
+    else if (st.keys && !st.exam && st.phase === 'answer' && audio().currentTime >= st.hintEnd) {
+      // a key sounds when pressed, but not into the melody or the hint while it still plays
+      playEvents([{ semi: p + 12 * (Math.floor(q.target[0] / 12) + block), t: 0, dur: 0.6, vel: 0.7 }], q.tonicHz, q.timbre, { delay: 0.01, keep: true });
+    }
+  }
+
+  /** A key of the piano keyboard (0 = C3) as a degree and an octave, counted from the do at or under the first target note. */
+  function pickKey(key: number) {
+    if (!q) return;
+    const semi = semiOf(key, q.tonicPc);
+    pick(pc(semi), Math.floor(semi / 12) - Math.floor(q.target[0] / 12));
   }
 
   function undo() {
     const st = r.current;
     if (st.phase === 'feedback' || !st.input.length) return;
+    if (st.keys && !st.exam) return; // the keys sound, so the first press is the answer
     st.tInputs.pop();
     setInputs(st.input.slice(0, -1), st.blocks.slice(0, -1));
   }
+
+  /** Keyboard: the context that opens a key is playing and the question hasn't sounded yet. */
+  const cutShort = () => r.current.keys && r.current.phase === 'context' && !r.current.heard && !!q?.context;
 
   function replay(withContext: boolean) {
     const st = r.current;
@@ -470,9 +538,15 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
         playEvents(c.events, q.tonicHz, q.contextTimbre, { delay, sustainTimbre: 'pad' });
         delay += c.length + 0.3;
       }
-      playEvents(events, q.tonicHz, q.timbre, { delay, keep: !!c, sustainTimbre: 'pad' });
+      const res = playAfter(q, events, { delay, keep: !!c });
+      if (c && st.keys) {
+        setDoLit(true);
+        st.lights.push(window.setTimeout(() => setDoLit(false), Math.max(0, wallClock(res.start) - wall() - 250)));
+      }
       return;
     }
+    // keyboard: a key's context plays once, so asking for the note again doesn't cut it off
+    if (cutShort()) withContext = true;
     if (withContext) st.contextReplays++;
     else st.replays++;
     play(q, withContext);
@@ -493,7 +567,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     const path = resolutionPath(q.target[q.target.length - 1], q.mode);
     const events = [...line.events];
     path.forEach((semi, i) => events.push({ semi, t: from + (i === 0 ? 0 : 0.5 + i * step), dur: i === 0 ? 0.75 : i === path.length - 1 ? 1.0 : step, vel: 0.65 }));
-    playEvents(events, q.tonicHz, q.timbre, { delay: 0.08, sustainTimbre: 'pad' });
+    st.hintEnd = playEvents(events, q.tonicHz, q.timbre, { delay: 0.08, sustainTimbre: 'pad' }).end;
     setNotice('힌트: 음이 으뜸음으로 돌아가는 길까지 들려줘요');
     window.setTimeout(() => setNotice(''), 2500);
   }
@@ -502,10 +576,11 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
   function skip() {
     const st = r.current;
     if (!st.asking) return;
+    const context = cutShort() ? q!.context : null; // goes with the next question instead
     st.asking = false;
     clearTimers();
     stopAll();
-    next();
+    next(context);
   }
 
   const [notice, setNotice] = useState('');
@@ -523,25 +598,6 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     window.setTimeout(() => setNotice(''), 2500);
   }
 
-  /** "The sound just broke up": tag the question (or the answered trial) so the log shows which notes do it. */
-  function reportGlitch() {
-    const st = r.current;
-    const now = wall();
-    const playing = st.phase === 'context' ? 'context' : st.phase === 'listening' ? 'question' : st.phase === 'feedback' ? 'feedback' : 'none';
-    const glitchInfo = { ...audioDiag(), playing, phase: st.phase, at: now };
-    if (st.asking) {
-      st.glitch = true;
-      st.glitchInfo = glitchInfo;
-    } else if (st.last) {
-      const last = st.last;
-      last.trialId
-        .then((trialId) => addFollowup({ trialId, sessionId: last.sessionId, probes: 0, postReplays: 0, postContextReplays: 0, tLeave: now, glitch: true, glitchInfo }))
-        .catch((e) => console.error('report not saved', e));
-    } else return;
-    setNotice('소리 깨짐을 기록했어요');
-    window.setTimeout(() => setNotice(''), 2500);
-  }
-
   /** Dictation feedback: play the user's answer in the melody's own registers, or the melody. */
   function playLine(which: 'answer' | 'target') {
     const st = r.current;
@@ -549,7 +605,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     cancelAdvance();
     st.probes++;
     const { events } = lineEvents(q, which === 'target' ? q.target : answerLine(q, st.answer));
-    playEvents(events, q.tonicHz, q.timbre, { delay: 0.05, sustainTimbre: 'pad' });
+    playAfter(q, events, { delay: 0.05 });
   }
 
   async function quit() {
@@ -562,11 +618,12 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
   // PC keyboard: 1–7 = the mode's scale degrees, Shift+n = the tone just above degree n
   // (major ♭2 ♭3 ♯4 ♭6 ♭7, minor ♭2 ♯3 ♯4 ♯6 ♯7), Space = replay, C = context, H = hint,
   // Backspace = undo, Enter = next / start
-  const keys = useRef<(e: KeyboardEvent) => void>(() => {});
-  keys.current = (e: KeyboardEvent) => {
+  const typed = useRef<(e: KeyboardEvent) => void>(() => {});
+  typed.current = (e: KeyboardEvent) => {
     const scale = SCALES[q?.mode ?? 'major'];
     const digit = /^Digit([1-7])$/.exec(e.code);
     if (digit) {
+      if (r.current.keys) return; // the digits name degrees, which the piano keyboard keeps to itself
       const n = +digit[1];
       const raised = scale[n - 1] + 1;
       const p = e.shiftKey ? (raised < 12 && !scale.includes(raised) ? raised : undefined) : scale[n - 1];
@@ -581,21 +638,46 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     e.preventDefault();
   };
   useEffect(() => {
-    const h = (e: KeyboardEvent) => keys.current(e);
+    const h = (e: KeyboardEvent) => typed.current(e);
     addEventListener('keydown', h);
     return () => removeEventListener('keydown', h);
   }, []);
 
+  const exam = r.current.exam;
   const title = exercise === 'single' ? '개별 음 맞추기' : '멜로딕 딕테이션';
   const acc = tally.n ? Math.round((100 * tally.ok) / tally.n) : 0;
   const hearing = phase === 'context' || phase === 'listening';
   const name = (semi: number) => labelFor(settings.value.label ?? 'degree', semi, (q?.mode ?? 'major') as Mode, q?.tonicPc ?? 0);
   const asked = q ? askedOf(q) : [];
+  const keys = r.current.keys;
+  // what shows on the piano keyboard: do during the context; after the answer, the keys that
+  // were right or wrong and the one sounding now, with their names
+  const pianoMarks = new Map<number, PianoMark>();
+  let sounding: number | null = null;
+  if (keys && q) {
+    const put = (semi: number, cls: PianoMark['cls'], label = true) => pianoMarks.set(keyOf(semi, q.tonicPc), { cls, name: label ? name(semi) : undefined });
+    if (doLit) for (let o = -12; o <= 36; o += 12) put(o, 'do', false);
+    if (phase === 'feedback' && exercise === 'single' && input.length) {
+      const mine = input[0] + 12 * (Math.floor(q.target[0] / 12) + (blocks[0] ?? 0));
+      if (result) {
+        const ok = octOk ? octOk[0] : result[0];
+        if (!ok) put(q.target[0], 'reveal');
+        put(mine, ok ? 'good' : result[0] ? 'half' : 'bad');
+      } else if (exam) put(mine, 'mine', false);
+    }
+    // silent exam: the keys as pressed (the last one while answering), so that a slip can be seen
+    if (exam && exercise === 'dictation')
+      input.forEach((p, k) => (phase === 'feedback' || k === input.length - 1) && put(p + 12 * (Math.floor(q.target[0] / 12) + (blocks[k] ?? 0)), 'mine', false));
+    if (result && lit !== null) {
+      sounding = keyOf(lit, q.tonicPc);
+      if (!pianoMarks.has(sounding)) put(lit, 'lit');
+    }
+    if (sounding !== null && (sounding < 0 || sounding >= KEYBOARD_KEYS)) sounding = null;
+  }
   // octave mode: a note with the right name in the wrong octave is not a full answer
   const askedResult = result ? asked.map((i) => (octOk ? octOk[i] : result[i])) : null;
   const octMark = (rel: number) => (rel > 0 ? '▴'.repeat(rel) : rel < 0 ? '▾'.repeat(-rel) : '');
-  const anchorBlock = asked.includes(0) ? (blocks[0] ?? 0) : 0;
-  const exam = r.current.exam;
+  const anchorBlock = !keys && asked.includes(0) ? (blocks[0] ?? 0) : 0;
   const recorded = exam && phase === 'feedback'; // answered in an exam: nothing to show but the answer given
 
   return (
@@ -615,14 +697,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
         )}
       </div>
       {q ? (
-        <div class="spread small">
-          {notice ? (
-            <span class="muted">{notice}</span>
-          ) : (
-            <button class="link" onClick={reportGlitch}>
-              소리가 깨졌어요
-            </button>
-          )}
+        <div class="spread small note-row">
+          <span class="muted">{notice}</span>
           {r.current.last && !r.current.last.voided && (
             <button class="link" onClick={withdrawLast}>
               방금 기록 지우기
@@ -636,9 +712,20 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
           <>
             <h2>{title}</h2>
             <p class="muted small">
-              매 문제마다 조성, 기준음 높이(±50센트), 음역, 음색이 바뀝니다.
-              <br />
-              조성 맥락을 듣고 {exercise === 'single' ? '마지막 음이' : '멜로디의 각 음이'} 몇 도인지 고르세요.
+              {keys ? (
+                <>
+                  조 하나를 {KEY_RUN}문제씩, 같은 음색으로 이어서 풀어요.
+                  <br />
+                  조성 맥락이 나올 때 do 건반이 빛나요. {exercise === 'single' ? '마지막 음을' : '멜로디를 순서대로'} 건반에서 누르세요.
+                  {!exam && ' 처음 누른 건반이 답이에요.'}
+                </>
+              ) : (
+                <>
+                  매 문제마다 조성, 기준음 높이(±50센트), 음역, 음색이 바뀝니다.
+                  <br />
+                  조성 맥락을 듣고 {exercise === 'single' ? '마지막 음이' : '멜로디의 각 음이'} 몇 도인지 고르세요.
+                </>
+              )}
               <br />
               {exam
                 ? '시험이에요. 정답도, 맞았는지도 알려 주지 않고 힌트도 없어요. 문제는 모두 랜덤으로 나와요.'
@@ -650,21 +737,27 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
           </>
         ) : exercise === 'single' ? (
           <>
-            <div class={`orb ${hearing ? 'listening' : ''} ${result ? (result[0] ? 'good' : 'bad') : ''}`}>
+            <div class={`orb ${hearing ? 'listening' : ''} ${result ? ((octOk ? octOk[0] : result[0]) ? 'good' : 'bad') : ''}`}>
               {recorded ? '·' : result && q ? name(q.target[0]) : hearing ? '♪' : '?'}
             </div>
             <div class="feedback">
               {recorded
-                ? `내 답 ${name(input[0])} · 기록했어요`
+                ? keys
+                  ? '기록했어요'
+                  : `내 답 ${name(input[0])} · 기록했어요`
                 : result
                   ? result[0]
-                    ? '정답'
+                    ? octOk && !octOk[0]
+                      ? `${name(q!.target[0])} 맞아요. 옥타브만 달라요`
+                      : '정답'
                     : compared
                       ? `정답은 ${name(q!.target[0])}. 고른 음 → 정답 → 해결 순서로 들려요`
-                      : `정답은 ${name(q!.target[0])}였어요. 버튼을 눌러 비교해 보세요`
+                      : `정답은 ${name(q!.target[0])}였어요. ${keys ? '건반' : '버튼'}을 눌러 비교해 보세요`
                   : hearing
                     ? '듣는 중'
-                    : '몇 도일까요?'}
+                    : keys
+                      ? '어느 건반일까요?'
+                      : '몇 도일까요?'}
             </div>
           </>
         ) : (
@@ -682,12 +775,14 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
                     onClick={() => {
                       if (!result) return;
                       cancelAdvance(); // listening again: no auto-advance
-                      playEvents([{ semi: t, t: 0, dur: 0.8, vel: 0.7 }], q!.tonicHz, q!.timbre, { delay: 0.01 });
+                      playAfter(q!, [{ semi: t, t: 0, dur: 0.8, vel: 0.7 }], { delay: 0.01 });
                     }}
                   >
                     <div>
                       {free ? (
                         <span class="muted">{result ? name(t) : '♪'}</span>
+                      ) : filled && keys && !result ? (
+                        '●' // no degree names before the answer
                       ) : filled ? (
                         <>
                           {name(input[k])}
@@ -719,10 +814,12 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
                   : hearing
                     ? '듣는 중'
                     : asked.length < q!.target.length
-                      ? q!.octave
+                      ? q!.octave && !keys
                         ? '마지막 음만 답하세요 (첫 음이 가운데 옥타브)'
                         : '마지막 음만 답하세요'
-                      : q!.octave
+                      : keys
+                        ? '순서대로 누르세요 (건반을 좌우로 넘겨요)'
+                        : q!.octave
                         ? '순서대로, 옥타브까지 입력하세요 (건반을 좌우로 넘겨요)'
                         : '순서대로 입력하세요'}
             </div>
@@ -755,7 +852,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
           </div>
           {phase !== 'feedback' && (
             <div class="controls minor">
-              {exercise === 'dictation' && (
+              {exercise === 'dictation' && (!keys || exam) && (
                 <button class="ghost" onClick={undo} disabled={!input.length}>
                   지우기
                 </button>
@@ -765,6 +862,9 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
               </button>
             </div>
           )}
+          {keys ? (
+            <PianoPad onKey={pickKey} marks={pianoMarks} disabled={phase === 'context' || recorded} show={sounding} resetKey={q} />
+          ) : (
           <DegreePad
             choices={q.choiceSet}
             mode={q.mode}
@@ -775,6 +875,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
             octaves={q.octave ? [-1, 0, 1] : undefined}
             resetKey={q}
           />
+          )}
         </>
       )}
     </div>

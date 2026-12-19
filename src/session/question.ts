@@ -9,6 +9,7 @@ import { type Mode, pc, pick, presetDegrees, uniform, midiToHz, rand } from '../
 import { makeContext, type ContextKind, type ContextPhrase } from '../music/context';
 import { generateMelody, type Melody } from '../music/melody';
 import { type Difficulty, type RetryQueue, type Slot, type WeaknessModel, dictationPatterns, modeTag, singlePatterns, tagMode } from '../adaptive/model';
+import { KEY_RUN, fitToKeyboard, keyboardReference, octavesOnKeyboard } from './keyboard';
 import type { TimbreId } from '../audio/timbres';
 import type { DegreeExercise } from '../data/db';
 import type { Settings } from '../settings';
@@ -35,6 +36,7 @@ export interface Question extends Reference {
   gap: 'none' | 'rest' | 'tonic' | 'pause';
   unasked: number[]; // target indices that are played but not asked for
   octave: boolean; // the answer must name the octave too
+  keyRun?: number; // answered on the piano keyboard: questions asked in this key before this one
   choiceSet: number[];
   degreePool: number[];
   biasPattern?: string;
@@ -83,7 +85,11 @@ export interface BuildArgs {
   /** The previous question of the session (for the contrast pair). */
   prev?: Question | null;
   retries?: RetryQueue;
+  cutContext?: ContextPhrase | null; // keyboard: the key's context, skipped before it ended, to play with this question
 }
+
+/** On the piano keyboard every key is an answer, in the scale or not. */
+const ALL_KEYS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 const circ = (a: number, b: number) => Math.abs((((a - b) % 12) + 18) % 12 - 6); // pitch-class distance
 
@@ -91,8 +97,14 @@ export function buildQuestion(a: BuildArgs): Question {
   const { s, slot, model } = a;
   const ex = a.exercise === 'single' ? s.single : s.dictation;
   const prevQ = a.prev ?? null;
-  const newKey = !a.prevRef || a.index % Math.max(1, s.contextEvery) === 0;
   const modes: Mode[] = ex.modes.length ? ex.modes : ['major'];
+  // Keyboard answers (session/keyboard.ts): the key and the instrument stay for a run of
+  // questions, counted from question to question so that skipped ones count too. The context
+  // comes once, when the key starts; 맥락부터 plays it again.
+  const kb = ex.keys ? s.keyboard : null;
+  const run = kb && prevQ?.keyRun !== undefined ? prevQ.keyRun + 1 : 0;
+  const newKey = !a.prevRef || (kb ? run === 0 || run >= KEY_RUN : a.index % Math.max(1, s.contextEvery) === 0);
+  const kbRef = kb && newKey ? keyboardReference(pick(modes), kb, a.prevRef?.tonicPc) : null;
   // Drone: always, or drawn per question (independent of the random/biased slot, so the
   // with/without comparison stays fair). The drone is do, so do isn't asked over it.
   const wantDrone = ex.drone || (ex.droneMix && Math.random() < DRONE_MIX_SHARE);
@@ -105,15 +117,17 @@ export function buildQuestion(a: BuildArgs): Question {
     return droneOn && withoutDo.length ? withoutDo : degrees;
   };
   const timbres: TimbreId[] = s.timbres.length ? s.timbres : ['glass'];
-  const contextTimbre = pick(timbres);
+  let contextTimbre = pick(timbres);
   const biased = slot.selection === 'biased';
   // second of a weak-spot pair, right after its first
   const pairSecond = biased && slot.pairPos === 1 && !!prevQ && !!a.prevRef && prevQ.slot.selection === 'biased' && prevQ.exercise === a.exercise;
   // modes a weak-spot question may choose: any enabled one in a new key, else the key's own
-  const modesNow: Mode[] = newKey ? modes : [a.prevRef!.mode];
+  const modesNow: Mode[] = kbRef ? [kbRef.mode] : newKey ? modes : [a.prevRef!.mode];
 
   if (a.exercise === 'single') {
     const octaves = s.single.octaves.length ? s.single.octaves : [0];
+    // on the keyboard: wherever the degree lies on it, whatever registers the pad uses
+    const octavesFor = (p: number) => (kb ? octavesOnKeyboard(p, (kbRef ?? a.prevRef!).tonicPc) : octaves);
     let plan: { mode: Mode; pc: number; oct?: number; timbre?: TimbreId; ctx?: ContextKind; pattern: string; level?: Difficulty; sameKey?: boolean } | null = null;
     if (pairSecond) {
       const first = pc(prevQ!.target[0]);
@@ -132,10 +146,13 @@ export function buildQuestion(a: BuildArgs): Question {
       const ok = (mode: Mode, p: number) => modesNow.includes(mode) && poolFor(mode).includes(p) && p !== a.prevTargetPc;
       const retry = a.retries?.due(a.index, ok) ?? null;
       if (retry) {
+        // In a kept key the missed note would come back as the very key just shown, so it is asked
+        // in another octave there.
+        const others = kb && !newKey ? octavesFor(retry.pc).filter((o) => o !== retry.register) : null;
         plan = {
           mode: retry.mode,
           pc: retry.pc,
-          oct: retry.register !== undefined && octaves.includes(retry.register) ? retry.register : undefined,
+          oct: others ? pick(others) : retry.register !== undefined && octavesFor(retry.pc).includes(retry.register) ? retry.register : undefined,
           timbre: timbres.includes(retry.timbre as TimbreId) ? (retry.timbre as TimbreId) : undefined,
           pattern: `retry:${modeTag(retry.mode)}:${retry.pc}`,
         };
@@ -153,7 +170,7 @@ export function buildQuestion(a: BuildArgs): Question {
         plan = {
           mode: tagMode(m),
           pc: p,
-          oct: +cond(octaves.map((o) => `reg:${m}:${p}@${o}`)),
+          oct: +cond(octavesFor(p).map((o) => `reg:${m}:${p}@${o}`)),
           timbre: cond(timbres.map((t) => `tim:${m}:${p}@${t}`)) as TimbreId,
           ctx: s.contextKinds.length
             ? (cond(
@@ -167,12 +184,22 @@ export function buildQuestion(a: BuildArgs): Question {
       }
     }
     const sameKey = !!plan?.sameKey;
-    const ref = newKey && !sameKey ? newReference([plan?.mode ?? pick(modes)], s.detune) : a.prevRef!;
-    const context = newKey ? makeContext(ref.mode, s.contextKinds, plan?.ctx) : null;
+    const ref = newKey && !sameKey ? (kbRef ?? newReference([plan?.mode ?? pick(modes)], s.detune)) : a.prevRef!;
+    const context = newKey && !(kb && sameKey) ? makeContext(ref.mode, s.contextKinds, plan?.ctx) : (a.cutContext ?? null);
     const pool = poolFor(ref.mode);
     const targetPc = plan?.pc ?? pick(pool);
-    const oct = plan?.oct ?? pick(octaves);
-    const timbre = plan?.timbre ?? pick(timbres);
+    let oct = plan?.oct ?? pick(octavesFor(targetPc));
+    let timbre = plan?.timbre ?? pick(timbres);
+    if (kb) {
+      if (sameKey) {
+        // the contrast note as near as it lies to the first, so the two are heard side by side
+        const from = prevQ!.target[0];
+        const far = (o: number) => Math.abs(targetPc + 12 * o - from);
+        oct = octavesOnKeyboard(targetPc, ref.tonicPc).reduce((x, y) => (far(y) < far(x) ? y : x));
+      }
+      if (!newKey || sameKey) timbre = prevQ!.timbre;
+      contextTimbre = timbre;
+    }
     const noteDur = uniform(0.9, 1.3);
     const target = [targetPc + 12 * oct];
     return {
@@ -189,8 +216,9 @@ export function buildQuestion(a: BuildArgs): Question {
       noteIoi: noteDur,
       gap: 'none',
       unasked: [],
-      octave: false,
-      choiceSet: pool,
+      octave: !!kb?.octave,
+      ...(kb ? { keyRun: newKey && !sameKey ? 0 : run } : {}),
+      choiceSet: kb ? ALL_KEYS : pool,
       degreePool: pool,
       biasPattern: plan?.pattern,
       biasLevel: plan?.level,
@@ -200,11 +228,11 @@ export function buildQuestion(a: BuildArgs): Question {
 
   // ---- dictation ----
   const sameKey = pairSecond; // the contrast melody is heard in the key of the first
-  const ref = newKey && !sameKey ? newReference(modes, s.detune) : a.prevRef!;
+  const ref = newKey && !sameKey ? (kbRef ?? newReference(modes, s.detune)) : a.prevRef!;
   const mode = ref.mode;
   const m = modeTag(mode);
   const pool = poolFor(mode);
-  const context = newKey ? makeContext(mode, s.contextKinds) : null;
+  const context = newKey && !(kb && sameKey) ? makeContext(mode, s.contextKinds) : (a.cutContext ?? null);
   const length = s.dictation.length;
   const opts = { mode, length, pool, maxLeap: s.dictation.maxLeap, chromaticShare: s.dictation.chromaticShare, leapBias: s.dictation.leapBias };
   let timbre = pick(timbres);
@@ -262,8 +290,13 @@ export function buildQuestion(a: BuildArgs): Question {
     }
   }
   melody ??= generateMelody(opts);
-  const octave = !!s.dictation.octave && length > 1;
-  if (octave) melody = { ...melody, semis: freeContour(melody.semis) };
+  const octave = kb ? kb.octave : !!s.dictation.octave && length > 1;
+  if (octave && length > 1) melody = { ...melody, semis: freeContour(melody.semis) };
+  if (kb) {
+    melody = { ...melody, semis: fitToKeyboard(melody.semis, ref.tonicPc, pairSecond ? prevQ!.target[0] : undefined) };
+    if (!newKey || sameKey) timbre = prevQ!.timbre;
+    contextTimbre = timbre;
+  }
   const noteDur = uniform(0.45, 0.7);
   const gap = length > 1 ? s.dictation.gap : 'none';
   const lastOnly = length > 1 && (s.dictation.answer === 'last' || (s.dictation.answer === 'mix' && Math.random() < 0.5));
@@ -283,7 +316,8 @@ export function buildQuestion(a: BuildArgs): Question {
     gap,
     unasked: lastOnly ? melody.semis.map((_, i) => i).slice(0, -1) : [],
     octave,
-    choiceSet: pool,
+    ...(kb ? { keyRun: newKey && !sameKey ? 0 : run } : {}),
+    choiceSet: kb ? ALL_KEYS : pool,
     degreePool: pool,
     biasPattern,
     biasLevel,

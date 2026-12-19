@@ -164,14 +164,31 @@ export function Stats() {
 
 function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; ex: DegreeExercise; mode: Mode | null; clean: boolean }) {
   const [byChunk, setByChunk] = useState(false);
-  const ofEx = useMemo(() => (trials ? trials.filter((t) => t.exercise === ex) : null), [trials, ex]);
+  // Pad and keyboard answers are shown apart, like they are asked: a slip on the keyboard may
+  // be a key not found rather than a note not heard.
+  const [keysPick, setKeysPick] = useState<boolean | null>(null);
+  const hasKeys = !!trials?.some((t) => t.exercise === ex && t.keyboard);
+  const keys = hasKeys && (keysPick ?? !!settings.value[ex].keys);
+  const ofEx = useMemo(() => (trials ? trials.filter((t) => t.exercise === ex && !!t.keyboard === keys) : null), [trials, ex, keys]);
   const a = useMemo(() => (ofEx ? analyze(ofEx.filter((t) => !mode || t.mode === mode), { cleanOnly: clean }) : null), [ofEx, mode, clean]);
   const map = useMemo(() => (ofEx ? mastery(ofEx) : []), [ofEx]);
   const guesses = map.filter((r) => r.guessed && (!mode || r.mode === mode));
   const d = (p: number) => degName(p, mode);
+  // asked degrees, and on the keyboard also the keys pressed that were never asked
+  const answered = a ? [...new Set([...a.degrees.map((x) => x.pc), ...[...a.confusion.keys()].map((k) => +k.split('>')[1])])].filter((p) => p >= 0).sort((x, y) => x - y) : [];
 
   return (
     <>
+      {hasKeys && (
+        <div class="row">
+          <span class="muted small">답하기</span>
+          {([false, true] as const).map((on) => (
+            <button class={`chip ${keys === on ? 'on' : ''}`} onClick={() => setKeysPick(on)}>
+              {on ? '건반' : '버튼'}
+            </button>
+          ))}
+        </div>
+      )}
       {!a ? (
         <p class="muted">불러오는 중…</p>
       ) : a.count === 0 ? (
@@ -372,8 +389,8 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
                 <thead>
                   <tr>
                     <th />
-                    {a.degrees.map((col) => (
-                      <th>{d(col.pc)}</th>
+                    {answered.map((p) => (
+                      <th>{d(p)}</th>
                     ))}
                   </tr>
                 </thead>
@@ -381,10 +398,10 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
                   {a.degrees.map((row) => (
                     <tr>
                       <th>{d(row.pc)}</th>
-                      {a.degrees.map((col) => {
-                        const v = a.confusion.get(`${row.pc}>${col.pc}`) ?? 0;
+                      {answered.map((p) => {
+                        const v = a.confusion.get(`${row.pc}>${p}`) ?? 0;
                         const share = row.n ? v / row.n : 0;
-                        const bg = row.pc === col.pc ? `rgba(246,215,122,${share * 0.6})` : `rgba(255,143,163,${share * 0.9})`;
+                        const bg = row.pc === p ? `rgba(246,215,122,${share * 0.6})` : `rgba(255,143,163,${share * 0.9})`;
                         return <td style={{ background: v ? bg : undefined }}>{v || ''}</td>;
                       })}
                     </tr>
@@ -423,7 +440,12 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
                 <Bars rows={a.conditions.gap} />
                 <h3>옥타브 답하기 (막대는 음 이름 정답률)</h3>
                 <Bars rows={a.conditions.octaveMode} />
-                {a.octave.n > 0 && <Bars rows={[{ k: '음 이름을 맞힌 음 중 위·아래도 맞힌 비율', r: a.octave }]} />}
+              </>
+            )}
+            {a.octave.n > 0 && (
+              <>
+                <h3>옥타브</h3>
+                <Bars rows={[{ k: '음 이름을 맞힌 음 중 옥타브도 맞힌 비율', r: a.octave }]} />
               </>
             )}
           </div>

@@ -24,7 +24,7 @@ export const PLAY_NAMES: Record<Settings['chord']['play'], string> = {
 };
 
 /** What the single and dictation cards share. */
-type DegreeOptions = Pick<Settings['single'], 'preset' | 'modes' | 'drone' | 'droneMix'>;
+type DegreeOptions = Pick<Settings['single'], 'preset' | 'modes' | 'keys' | 'drone' | 'droneMix'>;
 
 // A part that is off, or a value this version does not know, is left out.
 const line = (parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' · ');
@@ -39,15 +39,18 @@ const presetAndModes = (ex: DegreeOptions) => [
 // the same precedence as the drone chips: "always" wins over "mix"
 const drone = (ex: DegreeOptions) => `드론 ${ex.drone ? '항상' : ex.droneMix ? '섞기' : '끔'}`;
 
-/** `크로매틱 · 장조+단조 · 드론 끔` */
+/** `크로매틱 · 장조+단조 · 드론 끔`, with `건반` in front when the piano keyboard answers. */
 export function singleSummary(s: Settings): string {
-  return line([...presetAndModes(s.single), drone(s.single)]);
+  return line([s.single.keys && '건반', ...presetAndModes(s.single), drone(s.single)]);
 }
 
-/** `다이아토닉 · 장조 · 3음 · 옥타브까지 · 드론 끔` */
+/**
+ * `다이아토닉 · 장조 · 3음 · 옥타브까지 · 드론 끔`. On the piano keyboard the octave is the
+ * rule, so the line says nothing of it there and has room for `건반`.
+ */
 export function dictationSummary(s: Settings): string {
   const d = s.dictation;
-  return line([...presetAndModes(d), `${d.length}음`, d.octave && '옥타브까지', drone(d)]);
+  return line([d.keys && '건반', ...presetAndModes(d), `${d.length}음`, d.octave && !d.keys && '옥타브까지', drone(d)]);
 }
 
 /**

@@ -21,7 +21,7 @@
 // - a pause that depends on the answer: practice moves on by itself only after a hit, so an exam
 //   waits the same EXAM_ADVANCE_MS whatever the answer was.
 // Kept: the answer the user gave (shown neutrally, so a mis-tap can be seen and withdrawn with
-// 방금 기록 지우기), replays before answering, skip, the glitch report. No score at the end:
+// 방금 기록 지우기), replays before answering, skip. No score at the end:
 // results are read in 기록과 분석 or in the uploaded log.
 //
 // How it is wired: `settings.exam` (opt-in, default false; chosen on Home, ModeSwitch) is read

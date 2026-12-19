@@ -51,6 +51,15 @@ describe('single summary', () => {
     expect(drone(true, true)).toBe('드론 항상'); // the chips light "항상" for this too
   });
 
+  it('puts the piano keyboard in front, and leaves its octave rule out', () => {
+    const s = withSettings((x) => {
+      x.single.keys = x.dictation.keys = true;
+      x.dictation.octave = true;
+    });
+    expect(singleSummary(s)).toBe('건반 · 다이아토닉 · 장조 · 드론 끔');
+    expect(dictationSummary(s)).not.toContain('옥타브까지');
+  });
+
   it('does not read the dictation card', () => {
     const s = withSettings((x) => {
       x.dictation.preset = 'chromatic';

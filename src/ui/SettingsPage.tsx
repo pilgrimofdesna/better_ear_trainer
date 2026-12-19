@@ -154,7 +154,7 @@ export function SettingsPage() {
           ))}
         </div>
         <div class="row">
-          <span class="muted small">맥락 들려주기</span>
+          <span class="muted small">맥락 들려주기 (버튼)</span>
           {[
             [1, '매 문제'],
             [4, '4문제마다'],
@@ -166,11 +166,11 @@ export function SettingsPage() {
           ))}
         </div>
         <label class="field">
-          <span>기준음 연속 디튠 (±50센트)</span>
+          <span>기준음 연속 디튠 (±50센트, 버튼으로 답할 때)</span>
           <input type="checkbox" checked={s.detune} onChange={() => patch((x) => (x.detune = !x.detune))} />
         </label>
         <div class="row">
-          <span class="muted small">개별 음 음역</span>
+          <span class="muted small">개별 음 음역 (버튼)</span>
           {[-1, 0, 1, 2].map((o) => (
             <button
               class={`chip ${s.single.octaves.includes(o) ? 'on' : ''}`}

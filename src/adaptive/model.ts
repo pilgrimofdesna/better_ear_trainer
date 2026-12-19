@@ -44,7 +44,8 @@ export const askedNotes = (t: Pick<TrialRec, 'target' | 'unasked'>) => t.target.
  */
 export const units = (t: TrialRec): boolean[] => {
   const clean = !t.aided;
-  if (t.exercise === 'single') return scored(t, 0) ? [t.allCorrect && clean] : [];
+  // the degree alone, as in dictation: allCorrect differs when only the octave was wrong (keyboard)
+  if (t.exercise === 'single') return scored(t, 0) ? [t.correct[0] && clean] : [];
   return t.correct.filter((_, i) => scored(t, i)).map((c) => c && clean);
 };
 
@@ -168,7 +169,7 @@ export function outcomes(t: TrialRec, slowMs: number): Outcome[] {
   const soft = t.aided ? AIDED : latency(t) > slowMs || replayed(t) ? SHAKY : 0;
   if (t.exercise === 'single') {
     if (!scored(t, 0)) return [];
-    const err = t.allCorrect ? soft : 1;
+    const err = t.correct[0] ? soft : 1;
     return singlePatterns(t).map((key) => ({ key, err }));
   }
   const m = modeTag(t.mode);

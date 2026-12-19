@@ -89,8 +89,6 @@ export function ChordTrainer() {
     last: null as { trialId: Promise<number>; sessionId: number; rec: ChordTrialRec; voided: boolean } | null,
     timers: [] as number[], // phase timers of the current playback
     advance: 0, // pending auto-advance to the next question
-    glitch: false, // sound problem reported during the current question
-    glitchInfo: null as unknown,
     // handlers read this, not the render's copy, so a tap landing before a re-render
     // (right after 다음 or the auto-advance) can't act on the previous question's state
     phase: 'loading' as Phase,
@@ -223,8 +221,6 @@ export function ChordTrainer() {
     st.postReplays = 0;
     st.postSpreads = 0;
     st.susTurn = null;
-    st.glitch = false;
-    st.glitchInfo = null;
     st.tPresented = wall();
     setQ(question);
     setPicked(null);
@@ -290,7 +286,6 @@ export function ChordTrainer() {
       ...(st.aided ? { aided: st.aided } : {}),
       ...(cmp ? { autoCompared: true } : {}),
       ...(st.exam ? { exam: true } : {}),
-      ...(st.glitch ? { glitch: true, glitchInfo: st.glitchInfo } : {}),
     };
     // save right away: from here the page can be closed at any moment
     const trialId = addTrial(rec);
@@ -434,24 +429,6 @@ export function ChordTrainer() {
     flash('방금 기록을 지웠어요. 통계와 출제에서 빠져요');
   }
 
-  /** "The sound just broke up": tag the question (or the answered trial) so the log shows which chords do it. */
-  function reportGlitch() {
-    const st = r.current;
-    const now = wall();
-    const playing = st.phase === 'cue' || st.phase === 'listening' ? 'question' : st.phase === 'feedback' ? 'feedback' : 'none';
-    const glitchInfo = { ...audioDiag(), playing, phase: st.phase, at: now };
-    if (st.asking) {
-      st.glitch = true;
-      st.glitchInfo = glitchInfo;
-    } else if (st.last) {
-      const last = st.last;
-      last.trialId
-        .then((trialId) => addFollowup({ trialId, sessionId: last.sessionId, probes: 0, postReplays: 0, postContextReplays: 0, tLeave: now, glitch: true, glitchInfo }))
-        .catch((e) => console.error('report not saved', e));
-    } else return;
-    flash('소리 깨짐을 기록했어요');
-  }
-
   function quit() {
     clearTimers();
     cancelAdvance();
@@ -517,14 +494,8 @@ export function ChordTrainer() {
         )}
       </div>
       {q ? (
-        <div class="spread small">
-          {notice ? (
-            <span class="muted">{notice}</span>
-          ) : (
-            <button class="link" onClick={reportGlitch}>
-              소리가 깨졌어요
-            </button>
-          )}
+        <div class="spread small note-row">
+          <span class="muted">{notice}</span>
           {r.current.last && !r.current.last.voided && (
             <button class="link" onClick={withdrawLast}>
               방금 기록 지우기

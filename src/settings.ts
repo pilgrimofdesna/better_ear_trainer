@@ -9,6 +9,7 @@ export interface ExerciseSettings {
   preset: DegreePreset;
   custom: number[];
   modes: Mode[];
+  keys: boolean; // answer on a piano keyboard instead of the degree buttons (since v0.13); see session/keyboard.ts
 }
 
 export interface Settings {
@@ -34,11 +35,17 @@ export interface Settings {
     play: 'block' | 'arp' | 'mix'; // struck together, rolled from the bottom, or either
     octaves: number[]; // registers of the root
   };
+  keyboard: {
+    // answering on the piano keyboard, shared by the exercises that use it
+    octave: boolean; // the key must be in the right octave too
+    keySet: 'basic' | 'near' | 'all'; // signatures in play: up to 1, 3 or 6 sharps or flats
+    shift: 'off' | 'half' | 'on'; // pitch: the piano's own, or the whole keyboard moved by up to 50 cents (in half the keys, in all)
+  };
   homeOpen?: Exercise | null; // which Home card shows its options
-  contextEvery: number; // play context before every Nth question (1 = always)
+  contextEvery: number; // play context before every Nth question (1 = always); keyboard answers play it once per key instead
   contextKinds: ContextKind[];
   timbres: TimbreId[];
-  detune: boolean; // ±50 cent continuous reference offset
+  detune: boolean; // ±50 cent continuous reference offset (the keyboard has its own, keyboard.shift)
   labels: 'number' | 'solfege' | 'both'; // unused since v0.2, kept so old saved settings still parse
   subLabel: 'pc' | 'solfege' | 'none'; // unused since v0.3 (see label / smallLabel)
   label: LabelKind; // big name on the answer buttons and in feedback
@@ -51,9 +58,10 @@ export interface Settings {
 }
 
 export const DEFAULTS: Settings = {
-  single: { preset: 'diatonic', custom: [], modes: ['major'], octaves: [-1, 0, 1], drone: false, droneMix: false },
-  dictation: { preset: 'diatonic', custom: [], modes: ['major'], length: 4, maxLeap: 7, firstHint: false, drone: false, droneMix: false, droneLevel: 0.5, droneFade: false, chromaticShare: 0.3, leapBias: 0.5, gap: 'none', answer: 'all', octave: false },
+  single: { preset: 'diatonic', custom: [], modes: ['major'], keys: false, octaves: [-1, 0, 1], drone: false, droneMix: false },
+  dictation: { preset: 'diatonic', custom: [], modes: ['major'], keys: false, length: 4, maxLeap: 7, firstHint: false, drone: false, droneMix: false, droneLevel: 0.5, droneFade: false, chromaticShare: 0.3, leapBias: 0.5, gap: 'none', answer: 'all', octave: false },
   chord: { qualities: ['maj', 'min', 'dim', 'aug', 'sus4', 'sus2'], splitSus: false, inversions: false, play: 'block', octaves: [0, 1] },
+  keyboard: { octave: true, keySet: 'basic', shift: 'off' },
   homeOpen: null,
   contextEvery: 1,
   contextKinds: ['cadence', 'drone', 'scale', 'arpeggio'],
@@ -83,6 +91,7 @@ function load(): Settings {
         single: { ...DEFAULTS.single, ...s.single },
         dictation: { ...DEFAULTS.dictation, ...s.dictation },
         chord: { ...DEFAULTS.chord, ...s.chord },
+        keyboard: { ...DEFAULTS.keyboard, ...s.keyboard },
       };
     }
   } catch {

@@ -6,7 +6,7 @@ import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
 import type { ChordAnswer, ChordPlay, Quality } from '../music/chords';
 
-export const APP_VERSION = '0.12.0';
+export const APP_VERSION = '0.13.0';
 
 /** The degree exercises: a key context, then notes to place in that key. */
 export type DegreeExercise = 'single' | 'dictation';
@@ -51,8 +51,13 @@ export interface TrialRec {
   targetHz?: number[]; // exact frequency of each target note (since v0.2; derivable from tonicHz + target)
   registerOctave: number; // octave of the (first) target relative to the tonic
   hinted?: number[]; // indices of target notes whose answer was shown as a hint (not scored)
-  octaveMode?: boolean; // the octave was asked too (each move up or down with equal chance)
-  answerSemis?: (number | null)[]; // octave mode: answers as semitones, first note's octave = 0..11 (null = not asked)
+  keyboard?: boolean; // answered on the piano keyboard (since v0.13, session/keyboard.ts); analyse apart from the degree pad
+  keyRun?: number; // keyboard: questions asked in this key before this one (the key changes every 10)
+  octaveMode?: boolean; // the octave was asked too (dictation: each move up or down with equal chance)
+  // Octave mode: answers as semitones, first note's octave = 0..11 (null = not asked). Always there for
+  // keyboard trials, where they are not aligned to the first answer: 0 is the do at or under the first
+  // target note, so add 12 * floor(target[0] / 12) to get semitones from the tonic.
+  answerSemis?: (number | null)[];
   octaveOk?: boolean[]; // octave mode: degree and octave both right
   unasked?: number[]; // indices of target notes the question did not ask for (answer -1, not scored)
   noteIoi?: number; // seconds from one note's onset to the next (noteDur when absent)
@@ -85,7 +90,7 @@ export interface TrialRec {
   exam?: boolean; // asked in 시험 모드 (since v0.12): a random question, nothing shown or played after the answer; the unaided measurement, so analyse apart from practice
   melodyKeyRank?: number;
   melodyAttempts?: number;
-  glitch?: boolean; // the user reported distorted or crackling sound while this question played
+  glitch?: boolean; // the user reported distorted or crackling sound while this question played (button removed in v0.13)
   glitchInfo?: unknown; // audio path and what was playing when reported
 }
 

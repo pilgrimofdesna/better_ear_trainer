@@ -19,6 +19,61 @@ const MODES: { id: Mode; name: string }[] = [
   { id: 'minor', name: '단조' },
 ];
 
+const KEY_SETS = [
+  ['basic', 'C·G·F', 'A·E·D'],
+  ['near', '조표 3개까지', '조표 3개까지'],
+  ['all', '12조 전체', '12조 전체'],
+] as const;
+const SHIFTS = [
+  ['off', '찐 피아노'],
+  ['half', '반반'],
+  ['on', '흔들기'],
+] as const;
+
+/** How to answer, and what goes with the piano keyboard (shared by both exercises; see session/keyboard.ts). */
+function AnswerOptions({ which }: { which: 'single' | 'dictation' }) {
+  const ex = settings.value[which];
+  const kb = settings.value.keyboard;
+  const minorOnly = !ex.modes.includes('major');
+  return (
+    <>
+      <div class="row">
+        <span class="muted small">답하기</span>
+        {([false, true] as const).map((on) => (
+          <button class={`chip ${!!ex.keys === on ? 'on' : ''}`} onClick={() => patch((s) => (s[which].keys = on))}>
+            {on ? '건반' : '버튼'}
+          </button>
+        ))}
+        {ex.keys && (
+          <button class={`chip ${kb.octave ? 'on' : ''}`} onClick={() => patch((s) => (s.keyboard.octave = !s.keyboard.octave))}>
+            옥타브까지
+          </button>
+        )}
+      </div>
+      {ex.keys && (
+        <>
+          <div class="row">
+            <span class="muted small">조</span>
+            {KEY_SETS.map(([id, major, minor]) => (
+              <button class={`chip ${kb.keySet === id ? 'on' : ''}`} onClick={() => patch((s) => (s.keyboard.keySet = id))}>
+                {minorOnly ? minor : major}
+              </button>
+            ))}
+          </div>
+          <div class="row">
+            <span class="muted small">음높이</span>
+            {SHIFTS.map(([id, name]) => (
+              <button class={`chip ${kb.shift === id ? 'on' : ''}`} onClick={() => patch((s) => (s.keyboard.shift = id))}>
+                {name}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
 function ExerciseOptions({ which }: { which: 'single' | 'dictation' }) {
   const ex: ExerciseSettings = settings.value[which];
   const toggleMode = (m: Mode) =>
@@ -29,6 +84,7 @@ function ExerciseOptions({ which }: { which: 'single' | 'dictation' }) {
     });
   return (
     <>
+      <AnswerOptions which={which} />
       <div class="row">
         {PRESETS.map((p) => (
           <button class={`chip ${ex.preset === p.id ? 'on' : ''}`} onClick={() => patch((s) => (s[which].preset = p.id))}>
@@ -69,7 +125,7 @@ function ExerciseOptions({ which }: { which: 'single' | 'dictation' }) {
           );
         })}
       </div>
-      {which === 'dictation' && (
+      {which === 'dictation' && !ex.keys && (
         <div class="row">
           <button class={`chip ${settings.value.dictation.octave ? 'on' : ''}`} onClick={() => patch((s) => (s.dictation.octave = !s.dictation.octave))}>
             옥타브까지 답하기

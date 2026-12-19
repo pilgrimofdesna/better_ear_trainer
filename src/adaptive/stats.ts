@@ -81,7 +81,10 @@ export function mastery(trials: TrialRec[]): MasteryRow[] {
         }
       });
     }
-    const fas = g.filter((x) => x.offeredNot >= 20).map((x) => x.fa / x.offeredNot);
+    // on the keyboard keys that are never asked are offered too, and their rare presses would
+    // pull the usual rate down
+    const asksLess = ts.some((t) => t.keyboard);
+    const fas = g.filter((x) => x.offeredNot >= 20 && (!asksLess || x.n > 0)).map((x) => x.fa / x.offeredNot);
     const base = medianOf(fas);
     g.forEach((x, p) => {
       if (!x.n && !x.offeredNot) return;
@@ -343,7 +346,8 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
   const octave = rate();
   all.forEach((t, i) => {
     if (!use(i) || !t.octaveMode || !t.octaveOk) return;
-    t.target.forEach((_, j) => j > 0 && scored(t, j) && t.correct[j] && add(octave, [t.octaveOk![j]]));
+    // on the pad the first answer sets the octave, on the keyboard it is asked like the rest
+    t.target.forEach((_, j) => (j > 0 || t.keyboard) && scored(t, j) && t.correct[j] && add(octave, [t.octaveOk![j]]));
   });
 
   // ---- sequential effects (one-step memory assumption) ----
