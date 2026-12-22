@@ -1,10 +1,12 @@
 import { settings } from '../settings';
 import { pianoBuffer } from './piano';
+import { cello, guitar, isLoaded, strings, violin, type Slur } from './strings';
 
-// Synthesized voices. Every voice takes an exact frequency, so any real-valued pitch
-// (continuous tonic detune) sounds identical in quality. No samples are needed.
+// The voices. Each takes an exact frequency, so any real-valued pitch (continuous tonic
+// detune) sounds identical in quality. All are synthesized, except the string instruments
+// and the guitar, which are recordings (strings.ts).
 
-export type TimbreId = 'piano' | 'glass' | 'epiano' | 'musicbox' | 'harp' | 'pad' | 'flute';
+export type TimbreId = 'piano' | 'glass' | 'epiano' | 'musicbox' | 'harp' | 'pad' | 'flute' | 'violin' | 'cello' | 'strings' | 'guitar';
 
 export const TIMBRES: { id: TimbreId; name: string; sustained: boolean }[] = [
   { id: 'piano', name: '피아노', sustained: false },
@@ -14,6 +16,10 @@ export const TIMBRES: { id: TimbreId; name: string; sustained: boolean }[] = [
   { id: 'harp', name: '하프', sustained: false },
   { id: 'pad', name: '웜 패드', sustained: true },
   { id: 'flute', name: '소프트 플루트', sustained: true },
+  { id: 'violin', name: '바이올린', sustained: true },
+  { id: 'cello', name: '첼로', sustained: true },
+  { id: 'strings', name: '현악 합주', sustained: true },
+  { id: 'guitar', name: '클래식 기타', sustained: false },
 ];
 
 export interface VoiceArgs {
@@ -23,6 +29,8 @@ export interface VoiceArgs {
   t: number; // absolute AudioContext time
   dur: number;
   vel: number;
+  at?: number; // the note's start within its phrase, the clock of `slur`
+  slur?: Slur; // bowed voices: the notes it slides from and into
 }
 
 const env = (g: GainNode, t: number, peak: number, attack: number, decayTo: number, decay: number) => {
@@ -300,6 +308,9 @@ function piano(a: VoiceArgs) {
   src.stop(rel + 0.55);
 }
 
+/** A recording that is not there yet (nothing waited for it) is stood in for, never silent. */
+const recorded = (id: TimbreId, voice: (a: VoiceArgs) => void) => (a: VoiceArgs) => (isLoaded(id) ? voice(a) : pad(a));
+
 export const VOICES: Record<TimbreId, (a: VoiceArgs) => void> = {
   piano,
   glass,
@@ -308,6 +319,10 @@ export const VOICES: Record<TimbreId, (a: VoiceArgs) => void> = {
   harp,
   pad,
   flute,
+  violin: recorded('violin', violin),
+  cello: recorded('cello', cello),
+  strings: recorded('strings', strings),
+  guitar: recorded('guitar', guitar),
 };
 
 /**

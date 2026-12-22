@@ -79,6 +79,7 @@ export const SOUND_NAMES: Record<Settings['progression']['sound'], string> = {
   mix: '섞기',
   piano: '피아노',
   pad: '패드',
+  strings: '현악 합주',
 };
 
 /** `I IV V vi · 장조 · 화음 3개 · 소리 섞기` */

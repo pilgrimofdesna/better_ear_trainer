@@ -154,3 +154,26 @@ describe('keyboard questions', () => {
       }
   });
 });
+
+describe('string instruments (audio/strings.ts)', () => {
+  const lowest = (q: Question) => 69 + 12 * Math.log2(Math.min(...q.target.map((t) => q.tonicHz * 2 ** (t / 12))) / 440);
+
+  it('gives a question below the violin to the cello, and logs who played', () => {
+    for (const exercise of ['single', 'dictation'] as const) {
+      const s = withSettings((x) => { x.timbres = ['violin']; x[exercise].keys = false; x.dictation.octave = true; });
+      const qs = ask(exercise, s, 300);
+      for (const q of qs) {
+        // the second of a weak-spot pair keeps the instrument of the first
+        if (lowest(q) < 54.45) expect(q.timbre).toBe('cello');
+        else if (q.timbre === 'cello') expect(q.slot.pairPos).toBe(1);
+        if (exercise === 'single') expect(q.patterns.some((p) => p.startsWith('tim:') && p.endsWith(`@${q.timbre}`))).toBe(true);
+      }
+      expect(qs.some((q) => q.timbre === 'violin')).toBe(true);
+    }
+  });
+
+  it('has the cello play a whole key on the keyboard', () => {
+    const s = withSettings((x) => (x.timbres = ['violin']));
+    for (const q of ask('single', s, 40)) expect([q.timbre, q.contextTimbre]).toEqual(['cello', 'cello']);
+  });
+});

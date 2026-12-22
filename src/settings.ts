@@ -41,7 +41,7 @@ export interface Settings {
     set: ChordSet; // chords in play: I IV V, with vi, or all six (in minor i iv V, with VI, or all six)
     modes: Mode[];
     length: number; // chords in a question
-    sound: 'mix' | 'pad' | 'piano';
+    sound: 'mix' | 'pad' | 'piano' | 'strings';
     unfold: boolean; // after a right answer, play the chords unpacked (풀어 듣기) before moving on
   };
   keyboard: {
@@ -50,6 +50,11 @@ export interface Settings {
     keySet: 'basic' | 'near' | 'all'; // signatures in play: up to 1, 3 or 6 sharps or flats
     shift: 'off' | 'half' | 'on'; // pitch: the piano's own, or the whole keyboard moved by up to 50 cents (in half the keys, in all)
     piano: boolean; // every key in the piano voice instead of a drawn one (since v0.14), for practice meant for the real instrument
+  };
+  strings: {
+    // how the bowed voices play (since v0.15); see audio/strings.ts
+    slide: 'off' | 'some' | 'more'; // from one note into the next
+    vibrato: boolean;
   };
   homeOpen?: Exercise | null; // which Home card shows its options
   contextEvery: number; // play context before every Nth question (1 = always); keyboard answers play it once per key instead
@@ -75,6 +80,7 @@ export const DEFAULTS: Settings = {
   chord: { qualities: ['maj', 'min', 'dim', 'aug', 'sus4', 'sus2'], splitSus: false, inversions: false, play: 'block', octaves: [0, 1] },
   progression: { set: 'four', modes: ['major'], length: 3, sound: 'mix', unfold: true },
   keyboard: { octave: true, keySet: 'basic', shift: 'off', piano: false },
+  strings: { slide: 'some', vibrato: true }, // heard only once one of these voices is switched on
   homeOpen: null,
   contextEvery: 1,
   contextKinds: ['cadence', 'drone', 'scale', 'arpeggio'],
@@ -108,6 +114,7 @@ function load(): Settings {
         chord: { ...DEFAULTS.chord, ...s.chord },
         progression: { ...DEFAULTS.progression, ...s.progression },
         keyboard: { ...DEFAULTS.keyboard, ...s.keyboard },
+        strings: { ...DEFAULTS.strings, ...s.strings },
       };
     }
   } catch {

@@ -5,12 +5,13 @@
 // was just missed, a few questions later in a new key), in conditions matched to how weak
 // it is. The second stays in the same key and asks the degree it gets confused with, so the
 // two can be told apart side by side.
-import { type Mode, pc, pick, presetDegrees, uniform, midiToHz, rand } from '../music/theory';
+import { type Mode, freqOf, pc, pick, presetDegrees, uniform, midiToHz, rand } from '../music/theory';
 import { makeContext, type ContextKind, type ContextPhrase } from '../music/context';
 import { generateMelody, type Melody } from '../music/melody';
 import { type Difficulty, type RetryQueue, type Slot, type WeaknessModel, dictationPatterns, modeTag, singlePatterns, tagMode } from '../adaptive/model';
 import { KEY_RUN, fitToKeyboard, keyboardReference, octavesOnKeyboard } from './keyboard';
 import type { TimbreId } from '../audio/timbres';
+import { playable, seated } from '../audio/strings';
 import type { DegreeExercise } from '../data/db';
 import type { Settings } from '../settings';
 
@@ -122,7 +123,9 @@ export function buildQuestion(a: BuildArgs): Question {
     const withoutDo = degrees.filter((p) => p !== 0);
     return droneOn && withoutDo.length ? withoutDo : degrees;
   };
-  const timbres: TimbreId[] = kb?.piano ? ['piano'] : s.timbres.length ? s.timbres : ['glass'];
+  const on = playable(s.timbres);
+  // One instrument plays a whole key on the keyboard, whose lowest notes a violin does not have.
+  const timbres: TimbreId[] = kb?.piano ? ['piano'] : on.length ? (kb ? [...new Set(on.map((t) => (t === 'violin' ? 'cello' : t)))] : on) : ['glass'];
   let contextTimbre = pick(timbres);
   const biased = slot.selection === 'biased';
   // second of a weak-spot pair, right after its first
@@ -208,6 +211,7 @@ export function buildQuestion(a: BuildArgs): Question {
     }
     const noteDur = uniform(0.9, 1.3);
     const target = [targetPc + 12 * oct];
+    timbre = seated(timbre, [freqOf(ref.tonicHz, target[0])]);
     return {
       ...ref,
       exercise: 'single',
@@ -303,6 +307,7 @@ export function buildQuestion(a: BuildArgs): Question {
     if (!newKey || sameKey) timbre = prevQ!.timbre;
     contextTimbre = timbre;
   }
+  timbre = seated(timbre, melody.semis.map((x) => freqOf(ref.tonicHz, x)));
   const noteDur = uniform(0.45, 0.7);
   const gap = length > 1 ? s.dictation.gap : 'none';
   const lastOnly = length > 1 && (s.dictation.answer === 'last' || (s.dictation.answer === 'mix' && Math.random() < 0.5));

@@ -13,6 +13,7 @@ import { KEYBOARD_KEYS, KEY_RUN, keyOf, semiOf } from '../session/keyboard';
 import { SLIPS, countSlips } from '../session/rescue';
 import { BlockSchedule, RetryQueue, SELECTION_RECENCY, WeaknessModel, withHints } from '../adaptive/model';
 import { addFollowup, addTrial, allTrials, db, endSession, startSession, voidTrial, type DegreeExercise, type TrialRec } from '../data/db';
+import { loadVoices } from '../audio/strings';
 import { type Mode, SCALES, labelFor, freqOf, pc, resolutionPath } from '../music/theory';
 import type { NoteEvent, ContextPhrase } from '../music/context';
 
@@ -206,7 +207,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       })
       .catch(() => {});
     let left = false;
-    Promise.all([allTrials(), db.sessions.toArray().catch(() => [])])
+    // the recorded voices are ready before the first question
+    Promise.all([allTrials(), db.sessions.toArray().catch(() => []), loadVoices(settings.value.timbres)])
       .then(([ts, ss]) => {
         // pad and keyboard answers never mix: finding the key is a skill of its own
         r.current.history = withHints(ts, ss).filter((t) => t.exercise === exercise && !!t.keyboard === r.current.keys);

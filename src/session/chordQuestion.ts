@@ -24,6 +24,7 @@ import {
 import { type ChordModel, chordPatterns } from '../adaptive/chord';
 import type { Difficulty, Slot } from '../adaptive/model';
 import type { TimbreId } from '../audio/timbres';
+import { forChords, playable } from '../audio/strings';
 import type { Settings } from '../settings';
 
 export interface ChordQuestion {
@@ -57,9 +58,10 @@ export const ROLLED_DUR = 1.2;
  * Voices that suit chords. The glass bell is left out: it is FM with a 3.5 ratio, so for
  * the first quarter second every note carries a partial a major tenth above it that is
  * louder than the note itself. On a minor chord that puts a major third over the root.
+ * A chord on the violin or the cello is played, and logged, as a string section.
  */
 export function chordTimbres(timbres: readonly TimbreId[]): TimbreId[] {
-  const ok = timbres.filter((t) => t !== 'glass');
+  const ok = forChords(playable(timbres)).filter((t) => t !== 'glass');
   return ok.length ? ok : ['epiano'];
 }
 

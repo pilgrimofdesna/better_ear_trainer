@@ -5,6 +5,7 @@ import { skyFlash } from './sky';
 import { addStars, starsOf } from './stars';
 import { rememberExercise, settings } from '../settings';
 import { audio, audioDiag, playEvents, readyPiano, setVolume, stopAll, wallClock } from '../audio/engine';
+import { forChords, loadVoices } from '../audio/strings';
 import { BlockSchedule, SELECTION_RECENCY } from '../adaptive/model';
 import { ChordModel } from '../adaptive/chord';
 import { buildChordQuestion, type ChordQuestion } from '../session/chordQuestion';
@@ -162,8 +163,9 @@ export function ChordTrainer() {
       })
       .catch(() => {});
     let left = false;
-    allChordTrials()
-      .then((ts) => {
+    // the recorded voices are ready before the first question
+    Promise.all([allChordTrials(), loadVoices(forChords(settings.value.timbres))])
+      .then(([ts]) => {
         r.current.history = ts;
         r.current.model = new ChordModel(ts, SELECTION_RECENCY);
       })

@@ -5,9 +5,14 @@ import { startSky } from './ui/sky';
 import { loadStars } from './ui/stars';
 import { archiveOldTrials, requestPersistence } from './data/db';
 import { isNative } from './data/native';
+import { settings } from './settings';
+import { loadVoices } from './audio/strings';
 
 startSky(document.getElementById('sky') as HTMLCanvasElement);
 render(<App />, document.getElementById('app')!);
+
+// decode the recorded voices in use while the user is still on the first page
+setTimeout(() => void loadVoices([...settings.value.timbres, ...(settings.value.progression.sound === 'strings' ? (['strings'] as const) : [])]), 400);
 
 void requestPersistence();
 void loadStars().catch((e) => console.error('stars not counted', e));

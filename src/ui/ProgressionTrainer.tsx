@@ -11,6 +11,7 @@ import { skyFlash } from './sky';
 import { addStars, starsOf } from './stars';
 import { rememberExercise, settings } from '../settings';
 import { audio, audioDiag, playEvents, readyPiano, setVolume, stopAll, wallClock } from '../audio/engine';
+import { loadVoices } from '../audio/strings';
 import { BlockSchedule, RetryQueue, SELECTION_RECENCY } from '../adaptive/model';
 import { ProgressionModel, progressionOk } from '../adaptive/progression';
 import { PROGRESSION_RUN, buildProgressionQuestion, type ProgressionQuestion } from '../session/progressionQuestion';
@@ -160,8 +161,9 @@ export function ProgressionTrainer() {
       })
       .catch(() => {});
     let left = false;
-    allProgressionTrials()
-      .then((ts) => {
+    // the recorded voices are ready before the first question
+    Promise.all([allProgressionTrials(), loadVoices(settings.value.progression.sound === 'strings' ? ['strings'] : [])])
+      .then(([ts]) => {
         r.current.history = ts;
         r.current.model = new ProgressionModel(ts, SELECTION_RECENCY);
       })

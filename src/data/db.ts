@@ -7,7 +7,7 @@ import type { ContextKind } from '../music/context';
 import type { ChordAnswer, ChordPlay, Quality } from '../music/chords';
 import type { Texture } from '../music/unfold';
 
-export const APP_VERSION = '0.14.0';
+export const APP_VERSION = '0.15.0';
 
 /** The degree exercises: a key context, then notes to place in that key. */
 export type DegreeExercise = 'single' | 'dictation';

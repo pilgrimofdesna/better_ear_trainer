@@ -15,6 +15,7 @@ import { type Difficulty, type RetryQueue, type Slot, modeTag } from '../adaptiv
 import { type ProgressionModel, progressionPatterns } from '../adaptive/progression';
 import { type Reference, newReference } from './question';
 import type { TimbreId } from '../audio/timbres';
+import { playable } from '../audio/strings';
 import type { Settings } from '../settings';
 
 export const PROGRESSION_RUN = 6;
@@ -39,6 +40,7 @@ const SOUNDS: Record<Settings['progression']['sound'], TimbreId[]> = {
   mix: ['pad', 'piano', 'epiano'],
   pad: ['pad'],
   piano: ['piano'],
+  strings: ['strings'],
 };
 
 export interface ProgressionBuildArgs {
@@ -88,7 +90,8 @@ export function buildProgressionQuestion(a: ProgressionBuildArgs): ProgressionQu
   const m = modeTag(mode);
   const pool = rootsIn(c.set, mode);
   const avoid = prev?.mode === mode ? prev.roots : null;
-  const timbre = newKey ? pick(SOUNDS[c.sound] ?? SOUNDS.mix) : prev.timbre;
+  const sounds = playable(SOUNDS[c.sound] ?? []);
+  const timbre = newKey ? pick(sounds.length ? sounds : SOUNDS.mix) : prev.timbre;
 
   let roots: number[] | null = null;
   let biasPattern: string | undefined;

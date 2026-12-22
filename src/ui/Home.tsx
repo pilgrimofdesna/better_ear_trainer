@@ -187,7 +187,7 @@ function ChordOptions() {
 }
 
 const SETS = ['three', 'four', 'six'] as const;
-const SOUNDS = ['mix', 'piano', 'pad'] as const;
+const SOUNDS = ['mix', 'piano', 'pad', 'strings'] as const;
 
 function ProgressionOptions() {
   const p = settings.value.progression;

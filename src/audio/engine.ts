@@ -1,5 +1,6 @@
 import { VOICES, prepareVoice, type TimbreId } from './timbres';
 import { warmPiano } from './piano';
+import { slursFor } from './strings';
 import type { NoteEvent } from '../music/context';
 import { freqOf } from '../music/theory';
 import { settings } from '../settings';
@@ -195,8 +196,9 @@ export function playEvents(
   const wake = !opts.keep && !drone && lastSoundEnd && Date.now() - lastSoundEnd > 5000 ? 0.25 : 0;
   const start = c.currentTime + Math.max(opts.delay ?? 0.08, lead) + wake;
   let end = start;
+  const slurs = slursFor(timbre, events, (e) => freqOf(tonicHz, e.semi));
   for (const e of events) {
-    VOICES[voiceOf(e)]({ ctx: c, out: live, freq: freqOf(tonicHz, e.semi), t: start + e.t, dur: e.dur, vel: e.vel });
+    VOICES[voiceOf(e)]({ ctx: c, out: live, freq: freqOf(tonicHz, e.semi), t: start + e.t, dur: e.dur, vel: e.vel, at: e.t, slur: slurs.get(e) });
     end = Math.max(end, start + e.t + e.dur);
   }
   lastSoundEnd = Math.max(lastSoundEnd, Date.now() + (end - c.currentTime) * 1000);

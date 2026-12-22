@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { go } from './App';
+import { go, route } from './App';
 import { settings, patch, DEFAULTS } from '../settings';
 import { TIMBRES, type TimbreId } from '../audio/timbres';
 import { audio, playEvents, setVolume } from '../audio/engine';
+import { isBowed, loadVoices, playable } from '../audio/strings';
 import type { ContextKind } from '../music/context';
 import { DEGREE_LABELS, LABEL_KINDS, midiToHz, type LabelKind } from '../music/theory';
 import { archiveOldTrials, exportBackup, exportBackupText, importBackup, storageInfo, requestPersistence } from '../data/db';
@@ -23,17 +24,25 @@ function toggle<T>(arr: T[], v: T): T[] {
   return arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
 }
 
-function preview(id: TimbreId) {
+let asked = 0; // only the last ▶ sounds, however long its recordings take to decode
+/** The last note is held; bowed voices play slowly enough to hear the bow and the slides. */
+async function preview(id: TimbreId) {
   audio();
-  const hz = midiToHz(60);
-  const events = [0, 4, 7, 12].map((semi, i) => ({ semi, t: i * 0.28, dur: i === 3 ? 1.2 : 0.3, vel: 0.7, sustain: false }));
-  playEvents(events, hz, id);
+  const mine = ++asked;
+  await loadVoices([id]);
+  if (mine !== asked || !playable([id]).length || route.value !== 'settings') return playable([id]).length > 0;
+  const step = isBowed(id) ? 0.5 : 0.28;
+  // a cello speaks best an octave lower
+  const events = [0, 4, 7, 12].map((semi, i) => ({ semi, t: i * step, dur: i === 3 ? 1.4 : step * 1.05, vel: 0.7, sustain: false }));
+  playEvents(events, midiToHz(id === 'cello' ? 48 : 60), id);
+  return true;
 }
 
 export function SettingsPage() {
   const s = settings.value;
   const [info, setInfo] = useState<Awaited<ReturnType<typeof storageInfo>> | null>(null);
   const [msg, setMsg] = useState('');
+  const [silent, setSilent] = useState(''); // a voice this browser cannot decode
   const [busy, setBusy] = useState<DataJob | null>(null);
   const running = useRef(false); // state alone lets a fast double tap through
   const refresh = () => storageInfo().then(setInfo).catch(() => {});
@@ -138,12 +147,40 @@ export function SettingsPage() {
               {t.name}
               {t.sustained ? ' · 지속음' : ''}
             </button>
-            <button class="ghost" onClick={() => preview(t.id)} aria-label={`${t.name} 미리 듣기`}>
+            <button class="ghost" onClick={() => void preview(t.id).then((ok) => setSilent(ok ? '' : t.name))} aria-label={`${t.name} 미리 듣기`}>
               ▶
             </button>
           </div>
         ))}
+        {silent && <p class="small">{silent} 녹음을 이 브라우저가 풀지 못해서, 문제에는 나오지 않아요.</p>}
         <p class="muted small">코드 문제는 글래스 벨을 빼고 골라요. 이 음색은 음마다 장10도 위 배음이 강해서 코드 성질이 흐려져요.</p>
+        <p class="muted small">
+          바이올린, 첼로, 합주, 기타는 실제 녹음이에요. 바이올린에 없는 낮은 음(G3 아래)과 건반 모드의 바이올린은 첼로가 대신 켜고, 코드 문제는 바이올린과 첼로 대신 합주가 켜요. 기록에도 실제로 켠 악기로 남아요.
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>현악기 켜는 법</h2>
+        <p class="muted small">위에서 바이올린, 첼로, 현악 합주를 켰을 때 쓰여요. 바꾼 뒤 위의 ▶를 누르면 바로 비교해 들을 수 있어요.</p>
+        <div class="row">
+          <span class="muted small">음 사이 미끄러지기</span>
+          {(
+            [
+              ['off', '끊어서'],
+              ['some', '살짝'],
+              ['more', '길게'],
+            ] as const
+          ).map(([v, name]) => (
+            <button class={`chip ${s.strings.slide === v ? 'on' : ''}`} onClick={() => patch((x) => (x.strings.slide = v))}>
+              {name}
+            </button>
+          ))}
+        </div>
+        <label class="field">
+          <span>비브라토</span>
+          <input type="checkbox" checked={s.strings.vibrato} onChange={() => patch((x) => (x.strings.vibrato = !x.strings.vibrato))} />
+        </label>
+        <p class="muted small">미끄러지는 건 쉼 없이 이어지는 한 줄 선율에서만이에요. 새 음은 제 박자에 거의 다 도착해 있어서, 답할 음높이는 정확해요. 합주는 다섯 대가 최대 9센트씩 위아래로 어긋나 있고, 그 한가운데가 문제의 음이에요.</p>
       </div>
 
       <div class="card">
