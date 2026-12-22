@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHORD_CHIPS, chordChipOn, chordSummary, dictationSummary, singleSummary, toggleChordChip } from './homeSummary';
+import { CHORD_CHIPS, chordChipOn, chordSummary, dictationSummary, progressionSummary, singleSummary, toggleChordChip } from './homeSummary';
 import { DEFAULTS, type Settings } from '../settings';
 import { QUALITIES, type Quality } from '../music/chords';
 import type { DegreePreset, Mode } from '../music/theory';
@@ -230,5 +230,19 @@ describe('chord chips', () => {
     toggleChordChip(before, 'dim');
     toggleChordChip(before, 'sus');
     expect(before).toEqual(['maj', 'min', 'dim']);
+  });
+});
+
+describe('progression summary', () => {
+  const of = (p: Partial<Settings['progression']>) => progressionSummary(withSettings((x) => (x.progression = { ...x.progression, ...p }))).replace(/\u2002/g, ' ');
+
+  it('reads the defaults', () => {
+    expect(of({})).toBe('I IV V vi · 장조 · 화음 3개 · 소리 섞기');
+  });
+
+  it('names the chords as the mode in play does', () => {
+    expect(of({ set: 'three', modes: ['minor'], length: 2, sound: 'pad' })).toBe('i iv V · 단조 · 화음 2개 · 패드');
+    expect(of({ set: 'four', modes: ['minor', 'major'], sound: 'piano' })).toBe('I IV V vi · 장조+단조 · 화음 3개 · 피아노');
+    expect(of({ set: 'six', length: 4 })).toBe('여섯 화음 · 장조 · 화음 4개 · 소리 섞기');
   });
 });

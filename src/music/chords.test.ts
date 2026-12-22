@@ -3,6 +3,7 @@ import {
   CHORD_NAMES,
   CHORD_TONES,
   INVERSION_NAMES,
+  PULL_NAMES,
   QUALITIES,
   ROLL_STEP,
   SHAPE_NAMES,
@@ -16,6 +17,7 @@ import {
   inversionsOf,
   isSus,
   qualitiesOf,
+  resolutionOf,
   separateEvents,
   shownName,
   soundOf,
@@ -542,5 +544,32 @@ describe('chord playback events', () => {
     for (let i = 1; i < events.length; i++) expect(ends(events[i - 1])).toBeLessThanOrEqual(events[i].t);
     for (const e of events) expect(e.vel).toBe(0.4);
     expect(length).toBeCloseTo(3.5, 9);
+  });
+});
+
+describe('a chord letting go', () => {
+  it('every restless chord moves to a triad at rest, spelt by hand on its root', () => {
+    expect(resolutionOf('dim', 0)).toEqual([1, 1, 5]); // B D F to C C E: the tritone closes inward
+    expect(resolutionOf('aug', 0)).toEqual([0, 5, 9]); // C E G♯ to C F A: the upper voices push outward
+    expect(resolutionOf('sus4', 0)).toEqual([0, 4, 7]);
+    expect(resolutionOf('sus2', 0)).toEqual([0, 4, 7]);
+  });
+
+  it('Maj and min rest as they are', () => {
+    expect(resolutionOf('maj', 0)).toBeNull();
+    expect(resolutionOf('min', 2)).toBeNull();
+    expect(PULL_NAMES.maj).toBeUndefined();
+  });
+
+  it('in every inversion the same notes move the same way, none by more than a whole step', () => {
+    for (const q of ['dim', 'aug', 'sus4', 'sus2'] as const) {
+      const goal = [...new Set(resolutionOf(q, 0)!.map((x) => ((x % 12) + 12) % 12))].sort((a, b) => a - b);
+      for (const inversion of [0, 1, 2]) {
+        const to = resolutionOf(q, inversion)!;
+        voicing(q, inversion).forEach((x, i) => expect(Math.abs(to[i] - x)).toBeLessThanOrEqual(2));
+        expect([...new Set(to.map((x) => ((x % 12) + 12) % 12))].sort((a, b) => a - b)).toEqual(goal);
+      }
+      expect(PULL_NAMES[q]).toBeTruthy();
+    }
   });
 });

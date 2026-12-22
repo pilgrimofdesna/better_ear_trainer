@@ -1,3 +1,7 @@
+/* ---- home: how many stars ---- */
+.brand .sub b { color: var(--ink); font-weight: 600; }
+.brand .sub .tonight { color: var(--gold); white-space: nowrap; }
+
 /* ---- home: launcher cards ---- */
 /* 12 px at the sides, not the card's 16: the longest summary line needs the width. No bottom
    padding: the card ends with the summary line (a button down to the edge) or the options. */
@@ -30,5 +34,7 @@ button.launch-summary {
 .launch-opts[hidden] { display: none; }
 
 /* ---- home: 연습 / 시험 ---- */
-.mode-switch { display: flex; flex-direction: column; gap: 6px; }
-.mode-switch p { margin: 0; }
+/* chips and text side by side: with four cards the page still fits a 740 px screen */
+.mode-switch { display: flex; align-items: center; gap: 12px; }
+.mode-switch .row { flex: none; }
+.mode-switch p { line-height: 1.4; }

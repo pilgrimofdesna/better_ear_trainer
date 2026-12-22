@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { go } from './App';
 import { ChordStats } from './ChordStats';
+import { ProgressionStats } from './ProgressionStats';
 import { Bars, STAGE_NAMES, StageLegend, TREND_COLORS, Trend, fmt, sec, timbreName } from './statsParts';
 import { allTrials, db, type DegreeExercise, type Exercise, type TrialRec } from '../data/db';
-import { analyze, mastery, pct, type MasteryRow } from '../adaptive/stats';
+import { analyze, keyHold, mastery, pct, type KeyHold, type MasteryRow } from '../adaptive/stats';
 import { tagMode, withHints } from '../adaptive/model';
 import { DEGREE_LABELS, SOLFEGE, labelFor, type Mode } from '../music/theory';
-import { lastExercise, settings } from '../settings';
+import { lastExercise, patch, settings } from '../settings';
 
 const CONTEXT_NAMES: Record<string, string> = {
   cadence: '카덴스',
@@ -102,10 +103,49 @@ function MasteryMap({ rows }: { rows: MasteryRow[] }) {
   );
 }
 
+const SINCE = ['맥락 바로 뒤', '1–3문제 뒤', '4–7문제 뒤', '8문제 뒤부터'];
+
+/** 조 지키기: what becomes of the key while its context is not repeated (keyHold says why it is here). */
+function KeyHoldCard({ hold, melody }: { hold: { none: KeyHold; drone: KeyHold }; melody: boolean }) {
+  const later = (h: KeyHold) => h.since.slice(1).reduce((n, r) => n + r.n, 0);
+  const groups = ([['드론 없이', hold.none], ['드론과 함께', hold.drone]] as const).filter(([, h]) => later(h) >= 12);
+  if (!groups.length) return null;
+  const on = !!settings.value.rescue;
+  return (
+    <div class="card">
+      <h2>조 지키기</h2>
+      <p class="muted small">
+        맥락을 한 번 듣고 여러 문제를 이어 풀 때 조가 얼마나 남아 있는지예요. 맥락에서 멀어질수록 낮아지면, 음을 못 들었다기보다 do를 놓친 거예요. 맥락 뒤 문제 수로 나눈 막대는 랜덤 출제만 셌어요.
+        {melody && ' 멜로디는 절반 이상 맞히면 맞힌 것으로 쳐요.'}
+      </p>
+      {groups.map(([name, h]) => (
+        <>
+          <h3>{name}</h3>
+          <Bars rows={h.since.map((r, i) => ({ k: SINCE[i], r }))} />
+          {h.after.misses.n >= 8 && (
+            <Bars
+              rows={[
+                { k: '같은 조에서 두 번 이어 맞힌 뒤', r: h.after.hits },
+                { k: '같은 조에서 두 번 이어 틀린 뒤', r: h.after.misses },
+              ]}
+            />
+          )}
+        </>
+      ))}
+      <div class="row">
+        <button class={`chip ${on ? 'on' : ''}`} aria-pressed={on ? 'true' : 'false'} onClick={() => patch((s) => (s.rescue = !on))}>
+          두 번 이어 틀리면 맥락 다시 들려주기
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const EXERCISES: readonly [Exercise, string][] = [
   ['single', '개별 음'],
   ['dictation', '딕테이션'],
   ['chord', '코드'],
+  ['progression', '진행'],
 ];
 const MODE_FILTERS: readonly [Mode | null, string][] = [
   [null, '전체'],
@@ -118,9 +158,9 @@ export function Stats() {
   const [ex, setEx] = useState<Exercise>(lastExercise);
   const [mode, setMode] = useState<Mode | null>(null);
   const [clean, setClean] = useState(false);
-  const degree = ex !== 'chord';
+  const degree = ex === 'single' || ex === 'dictation';
   useEffect(() => {
-    // the degree log is read when a degree tab is first shown and then kept; the chord tab reads its own
+    // the degree log is read when a degree tab is first shown and then kept; the other tabs read their own
     if (!degree || trials) return;
     // sessions only fill in the hint flag of old dictation records, so stats still load without them
     Promise.all([allTrials(), db.sessions.toArray().catch(() => [])])
@@ -144,7 +184,7 @@ export function Stats() {
         ))}
       </div>
       <div class="row">
-        {/* a chord has no key, so the chord tab has no mode to filter by */}
+        {/* a chord by itself has no key, and progressions show both modes side by side */}
         {degree &&
           MODE_FILTERS.map(([m, name]) => (
             <button class={`chip ${mode === m ? 'on' : ''}`} onClick={() => setMode(m)}>
@@ -157,7 +197,13 @@ export function Stats() {
         </button>
       </div>
 
-      {ex === 'chord' ? <ChordStats clean={clean} /> : <DegreeStats trials={trials} ex={ex} mode={mode} clean={clean} />}
+      {ex === 'chord' ? (
+        <ChordStats clean={clean} />
+      ) : ex === 'progression' ? (
+        <ProgressionStats clean={clean} />
+      ) : (
+        <DegreeStats trials={trials} ex={ex} mode={mode} clean={clean} />
+      )}
     </div>
   );
 }
@@ -172,6 +218,7 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
   const ofEx = useMemo(() => (trials ? trials.filter((t) => t.exercise === ex && !!t.keyboard === keys) : null), [trials, ex, keys]);
   const a = useMemo(() => (ofEx ? analyze(ofEx.filter((t) => !mode || t.mode === mode), { cleanOnly: clean }) : null), [ofEx, mode, clean]);
   const map = useMemo(() => (ofEx ? mastery(ofEx) : []), [ofEx]);
+  const hold = useMemo(() => (ofEx ? keyHold(ofEx) : null), [ofEx]);
   const guesses = map.filter((r) => r.guessed && (!mode || r.mode === mode));
   const d = (p: number) => degName(p, mode);
   // asked degrees, and on the keyboard also the keys pressed that were never asked
@@ -285,6 +332,8 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
             </div>
           )}
 
+          {hold && <KeyHoldCard hold={hold} melody={ex === 'dictation'} />}
+
           <div class="card">
             <h2>랜덤 vs 약점 패턴</h2>
             <p class="muted small">
@@ -297,14 +346,14 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
               <span><i style={{ background: TREND_COLORS.weakB }} />약점 · 편향 출제</span>
             </div>
             <div class="row">
-              <button class={`chip ${!byChunk ? 'on' : ''}`} onClick={() => setByChunk(false)}>
-                세션별
+              <button class={`chip ${!byChunk ? 'on' : ''}`} title="낮 12시에 바뀌어요" onClick={() => setByChunk(false)}>
+                하룻밤씩
               </button>
               <button class={`chip ${byChunk ? 'on' : ''}`} onClick={() => setByChunk(true)}>
                 20문제씩
               </button>
             </div>
-            <Trend points={byChunk ? a.chunks : a.sessions} />
+            <Trend points={byChunk ? a.chunks : a.nights} />
             {a.weak.length > 0 && (
               <>
                 <h3>지금 약한 패턴</h3>

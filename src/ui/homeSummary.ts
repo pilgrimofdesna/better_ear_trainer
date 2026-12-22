@@ -2,6 +2,7 @@
 // chips that line stands for. No DOM and no signals in here: everything takes the settings.
 import type { Settings } from '../settings';
 import { CHORD_NAMES, QUALITIES, answerButtons, type ChordAnswer, type Quality } from '../music/chords';
+import { numeralOf, rootsIn, type ChordSet } from '../music/progression';
 import type { DegreePreset, Mode } from '../music/theory';
 
 const PRESET_NAMES: Record<DegreePreset, string> = {
@@ -63,6 +64,31 @@ export function chordSummary(s: Settings): string {
     .map((a) => CHORD_NAMES[a])
     .join(' ');
   return line([names, c.inversions ? '자리바꿈 포함' : '기본 위치만', PLAY_NAMES[c.play]]);
+}
+
+/** The chords of a set as the chips and the summary name them; in minor's numerals when only minor is in play. */
+export function setName(set: ChordSet, modes: readonly Mode[]): string {
+  const mode: Mode = modes.length === 1 && modes[0] === 'minor' ? 'minor' : 'major';
+  const [first, second] = [rootsIn('three', mode), rootsIn('four', mode)];
+  if (set === 'three') return first.map((r) => numeralOf(mode, r)).join(' ');
+  if (set === 'four') return second.map((r) => numeralOf(mode, r)).join(' ');
+  return '여섯 화음';
+}
+
+export const SOUND_NAMES: Record<Settings['progression']['sound'], string> = {
+  mix: '섞기',
+  piano: '피아노',
+  pad: '패드',
+};
+
+/** `I IV V vi · 장조 · 화음 3개 · 소리 섞기` */
+export function progressionSummary(s: Settings): string {
+  const p = s.progression;
+  const modes = MODE_NAMES.filter(([m]) => p.modes.includes(m))
+    .map(([, name]) => name)
+    .join('+');
+  // en spaces: the line is set tight, and "I IV V" must not run together
+  return line([setName(p.set, p.modes).replace(/ (?=[iIvV])/g, '\u2002'), modes, `화음 ${p.length}개`, p.sound === 'mix' ? '소리 섞기' : SOUND_NAMES[p.sound]]);
 }
 
 /** The chips of the chord card: five, because sus4 and sus2 go on and off together. */

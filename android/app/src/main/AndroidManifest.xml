@@ -38,4 +38,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- without it the WebView ignores navigator.vibrate (src/ui/buzz.ts) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 </manifest>

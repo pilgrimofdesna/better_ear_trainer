@@ -1,4 +1,5 @@
-import { VOICES, type TimbreId } from './timbres';
+import { VOICES, prepareVoice, type TimbreId } from './timbres';
+import { warmPiano } from './piano';
 import type { NoteEvent } from '../music/context';
 import { freqOf } from '../music/theory';
 import { settings } from '../settings';
@@ -182,6 +183,8 @@ export function playEvents(
     live = c.createGain();
     live.connect(dry);
   }
+  const voiceOf = (e: NoteEvent) => (e.sustain && opts.sustainTimbre ? opts.sustainTimbre : timbre);
+  for (const e of events) prepareVoice(voiceOf(e), c, freqOf(tonicHz, e.semi));
   // Never schedule closer than MIN_LEAD: on a phone the audio thread runs a buffer or two
   // ahead of currentTime, and a note whose start is already past begins mid-envelope with
   // an audible click.
@@ -193,8 +196,7 @@ export function playEvents(
   const start = c.currentTime + Math.max(opts.delay ?? 0.08, lead) + wake;
   let end = start;
   for (const e of events) {
-    const voice = e.sustain && opts.sustainTimbre ? opts.sustainTimbre : timbre;
-    VOICES[voice]({ ctx: c, out: live, freq: freqOf(tonicHz, e.semi), t: start + e.t, dur: e.dur, vel: e.vel });
+    VOICES[voiceOf(e)]({ ctx: c, out: live, freq: freqOf(tonicHz, e.semi), t: start + e.t, dur: e.dur, vel: e.vel });
     end = Math.max(end, start + e.t + e.dur);
   }
   lastSoundEnd = Math.max(lastSoundEnd, Date.now() + (end - c.currentTime) * 1000);
@@ -203,5 +205,8 @@ export function playEvents(
 
 export const playNote = (semi: number, tonicHz: number, timbre: TimbreId, dur = 0.9, keep = false) =>
   playEvents([{ semi, t: 0, dur, vel: 0.7 }], tonicHz, timbre, { keep, delay: 0.02 });
+
+/** Render the piano's notes ahead of time, for a screen that is about to use them. */
+export const readyPiano = () => warmPiano(audio());
 
 export const now = () => audio().currentTime;

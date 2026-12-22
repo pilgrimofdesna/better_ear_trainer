@@ -43,7 +43,7 @@ describe('the keys in play', () => {
   });
 
   it('keeps the pitch of the piano, or moves it by up to 50 cents', () => {
-    const cents = (shift: 'off' | 'half' | 'on') => Array.from({ length: 400 }, () => keyboardReference('major', { octave: true, keySet: 'all', shift }));
+    const cents = (shift: 'off' | 'half' | 'on') => Array.from({ length: 400 }, () => keyboardReference('major', { octave: true, keySet: 'all', shift, piano: false }));
     for (const r of cents('off')) expect(r.tonicHz).toBeCloseTo(midiToHz(KEYBOARD_LOW + r.tonicPc), 6);
     expect(cents('on').every((r) => r.detuneCents !== 0 && Math.abs(r.detuneCents) <= 50)).toBe(true);
     const still = cents('half').filter((r) => r.detuneCents === 0).length;

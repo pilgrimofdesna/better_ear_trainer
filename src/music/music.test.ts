@@ -301,3 +301,20 @@ describe('chromatic notes resolve the way they lean', () => {
     }
   });
 });
+
+describe('the share of chromatic lines', () => {
+  const share = (pool: number[], chromaticShare: number, mode: 'major' | 'minor' = 'major') => {
+    let n = 0;
+    for (let i = 0; i < 300; i++) if (generateMelody({ mode, length: 4, pool, chromaticShare }).semis.some((x) => !inScale(x, mode))) n++;
+    return n / 300;
+  };
+  const all = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+  it('is what was asked for, over a drone too, where do is not in the pool', () => {
+    for (const pool of [all, all.slice(1)]) {
+      expect(share(pool, 0)).toBe(0);
+      expect(Math.abs(share(pool, 0.3) - 0.3)).toBeLessThan(0.11);
+      expect(share(pool, 1)).toBeGreaterThan(0.8);
+    }
+  });
+});

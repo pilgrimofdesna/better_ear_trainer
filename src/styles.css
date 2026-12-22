@@ -25,6 +25,9 @@ html, body {
   font-family: 'Pretendard', 'Noto Sans KR', system-ui, -apple-system, 'Segoe UI', sans-serif;
   -webkit-font-smoothing: antialiased;
   overscroll-behavior: none;
+  /* Korean wraps between words, not in the middle of one */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 /* sized in px by sky.ts: as tall as the tallest viewport, so the URL bar never stretches it */
@@ -121,7 +124,8 @@ button:disabled { opacity: 0.4; }
   place-items: center;
   font-size: 44px;
   font-weight: 700;
-  background: radial-gradient(circle at 40% 35%, rgba(143, 199, 255, 0.25), rgba(16, 22, 50, 0.4) 70%);
+  /* dense enough to read a degree on, with the middle of the galaxy (sky.ts) still shining through */
+  background: radial-gradient(circle at 40% 35%, rgba(50, 73, 112, 0.76), rgba(12, 17, 40, 0.7) 70%);
   border: 1px solid var(--line);
   transition: box-shadow 0.4s, border-color 0.4s, color 0.3s;
 }
@@ -172,6 +176,10 @@ button:disabled { opacity: 0.4; }
 .deg.good { border-color: var(--gold); color: var(--gold); box-shadow: 0 0 22px var(--gold-glow); }
 .deg.bad { border-color: var(--bad); color: var(--bad); }
 .deg.reveal { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(246, 215, 122, 0.35) inset; }
+/* the note sounding now, after the answer */
+.deg.lit { background: rgba(143, 199, 255, 0.34); border-color: var(--sky); }
+.deg.good.lit, .deg.reveal.lit { background: rgba(246, 215, 122, 0.3); border-color: var(--gold); }
+.deg.bad.lit { background: rgba(255, 143, 163, 0.3); border-color: var(--bad); }
 
 .feedback { min-height: 22px; font-size: 15px; color: var(--muted); }
 
@@ -205,7 +213,7 @@ select {
 }
 
 /* ---- trainer extras ---- */
-.controls.minor button { padding: 8px; font-size: 13px; color: var(--muted); }
+.controls.minor button { padding: 8px; min-height: 38px; font-size: 13px; color: var(--muted); }
 .slot.free { border-style: dotted; opacity: 0.7; }
 
 /* ---- chord trainer ---- */
@@ -215,7 +223,7 @@ select {
 .feedback .sub { font-size: 13px; }
 .controls button.wide { flex: 2; }
 /* stands where the skip row was, at the same height, so the pad below never shifts */
-.caption { min-height: 34px; display: grid; place-items: center; text-align: center; font-size: 13px; color: var(--muted); }
+.caption { min-height: 38px; display: grid; place-items: center; text-align: center; font-size: 13px; color: var(--muted); }
 /* equal columns whatever the labels measure */
 .pad.chords { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
 .pad.chords .deg { font-size: 20px; }
@@ -303,4 +311,4 @@ div.deg.off { border: 1px dashed var(--line); border-radius: 12px; opacity: 0.45
 .pkey.bad { background: var(--bad); color: #10152b; }
 .pkey.mine { background: #8f9cc4; color: #10152b; }
 /* stands where the buttons come and go, so nothing under it moves */
-.note-row { min-height: 24px; }
+.note-row { min-height: 32px; }

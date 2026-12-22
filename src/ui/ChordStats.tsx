@@ -3,30 +3,16 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { allChordTrials, type ChordTrialRec } from '../data/db';
 import { analyzeChords, chordOk, isRightFor } from '../adaptive/chord';
-import { pct, type Rate, type SessionPoint } from '../adaptive/stats';
+import { nightPoints, pct } from '../adaptive/stats';
 import { CHORD_NAMES, SHAPE_NAMES } from '../music/chords';
 import { Bars, STAGE_NAMES, StageLegend, Trend, fmt, sec, timbreName } from './statsParts';
 
-const NONE: Rate = { ok: 0, n: 0 };
 const NAMES = { ...STAGE_NAMES, confused: '특정 코드와 혼동' };
 
 /** Trials whose previous question in the same session was selected the same way (random after random, weak-spot after weak-spot). */
 function cleanOnly(trials: ChordTrialRec[]): ChordTrialRec[] {
   const at = new Map(trials.map((t) => [`${t.sessionId}:${t.index}`, t]));
   return trials.filter((t) => at.get(`${t.sessionId}:${t.index - 1}`)?.selection === t.selection);
-}
-
-/** Random-question accuracy per session, oldest first. */
-function sessionPoints(trials: ChordTrialRec[]): SessionPoint[] {
-  const by = new Map<number, SessionPoint>();
-  for (const t of trials) {
-    let p = by.get(t.sessionId);
-    if (!p) by.set(t.sessionId, (p = { sessionId: t.sessionId, start: t.tSubmit, random: { ok: 0, n: 0 }, weakRandom: NONE, weakBiased: NONE }));
-    if (t.selection !== 'random') continue;
-    p.random.n++;
-    if (chordOk(t)) p.random.ok++;
-  }
-  return [...by.values()].filter((p) => p.random.n > 0).sort((a, b) => a.start - b.start);
 }
 
 export function ChordStats({ clean }: { clean: boolean }) {
@@ -38,7 +24,7 @@ export function ChordStats({ clean }: { clean: boolean }) {
   }, []);
   const trials = useMemo(() => (all ? (clean ? cleanOnly(all) : all) : null), [all, clean]);
   const a = useMemo(() => (trials ? analyzeChords(trials) : null), [trials]);
-  const points = useMemo(() => (trials ? sessionPoints(trials) : []), [trials]);
+  const points = useMemo(() => (trials ? nightPoints(trials, (t) => [chordOk(t)]) : []), [trials]);
 
   if (!a || !trials) return <p class="muted">불러오는 중…</p>;
   if (!a.count) return <p class="muted">아직 기록이 없어요. 몇 문제 풀고 오면 여기에 쌓입니다.</p>;
@@ -165,8 +151,8 @@ export function ChordStats({ clean }: { clean: boolean }) {
 
       {points.length >= 3 && (
         <div class="card">
-          <h2>세션별 정확도</h2>
-          <p class="muted small">랜덤 출제 문제만, 힌트 없이 맞힌 비율이에요.</p>
+          <h2>하룻밤씩 본 정확도</h2>
+          <p class="muted small">랜덤 출제 문제만, 힌트 없이 맞힌 비율이에요. 하룻밤은 낮 12시에 바뀌어요.</p>
           <Trend points={points} />
         </div>
       )}

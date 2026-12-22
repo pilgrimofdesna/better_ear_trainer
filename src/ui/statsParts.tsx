@@ -1,7 +1,7 @@
 // What the statistics of every exercise are drawn with: number formats, the trend chart,
 // accuracy bars with their 95% range, and the names and legend of the mastery stages.
 import type { ComponentChildren } from 'preact';
-import { pct, wilson, type Rate, type SessionPoint, type Stage } from '../adaptive/stats';
+import { pct, wilson, type Rate, type TrendPoint, type Stage } from '../adaptive/stats';
 import { TIMBRES } from '../audio/timbres';
 
 export const TREND_COLORS = { random: '#8fc7ff', weakR: '#f6d77a', weakB: '#c39bff' };
@@ -10,12 +10,12 @@ export const fmt = (x: number) => (Number.isFinite(x) ? `${Math.round(x * 100)}%
 export const sec = (ms: number) => (Number.isFinite(ms) ? `${(ms / 1000).toFixed(1)}초` : '–');
 export const timbreName = (id: string) => TIMBRES.find((t) => t.id === id)?.name ?? id;
 
-export function Trend({ points }: { points: SessionPoint[] }) {
+export function Trend({ points }: { points: TrendPoint[] }) {
   const pts = points.slice(-30);
   const W = 360, H = 170, L = 30, R = 8, T = 10, B = 22;
   const x = (i: number) => L + (pts.length <= 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (pts.length - 1));
   const y = (v: number) => T + (1 - v) * (H - T - B);
-  const line = (get: (p: SessionPoint) => Rate, color: string) => {
+  const line = (get: (p: TrendPoint) => Rate, color: string) => {
     const segs: string[] = [];
     pts.forEach((p, i) => {
       const r = get(p);
@@ -33,7 +33,7 @@ export function Trend({ points }: { points: SessionPoint[] }) {
     );
   };
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="세션별 정확도 추이">
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="정확도 추이">
       {[0, 0.25, 0.5, 0.75, 1].map((v) => (
         <g>
           <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="rgba(160,180,255,0.12)" />

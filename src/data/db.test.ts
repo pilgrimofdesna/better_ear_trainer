@@ -3,7 +3,9 @@ import type { Table } from 'dexie';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   addFollowup,
+  allChordTrials,
   allFollowups,
+  allProgressionTrials,
   allTrials,
   archiveOldTrials,
   db,
@@ -11,6 +13,7 @@ import {
   importBackup,
   storageInfo,
   voidTrial,
+  type ProgressionTrialRec,
   type SessionRec,
   type TrialRec,
 } from './db';
@@ -269,6 +272,32 @@ describe('followups', () => {
 
     expect((await importBackup(backup)).followups).toBe(0);
     expect(await allFollowups()).toHaveLength(1);
+  });
+});
+
+describe('chord progressions', () => {
+  const progression = (sessionId: number, index: number) =>
+    ({ ...trial(sessionId, index, T0, 'pc'), exercise: 'progression', task: 'function', roots: [0, 5, 7], answer: [0, 2, 7], correct: [true, false, true], allCorrect: false }) as unknown as ProgressionTrialRec;
+
+  it('share the table with the other exercises, are read apart, and survive archive, export and import', async () => {
+    await fill('pc', T0, 1, 3);
+    const [{ sessionId }] = await db.trials.toArray();
+    for (let i = 3; i < 9; i++) await db.trials.add(progression(sessionId, i));
+    expect(await allTrials()).toHaveLength(3); // the degree exercises never see a progression
+    expect(await allChordTrials()).toHaveLength(0);
+    expect((await allProgressionTrials()).map((t) => t.index)).toEqual([3, 4, 5, 6, 7, 8]);
+
+    await archiveOldTrials(4);
+    expect(await allProgressionTrials()).toHaveLength(6);
+    const backup = await exportBackup();
+    await db.delete();
+    await db.open();
+    await fill('phone', T0 + HOUR, 1, 5);
+    expect(await importBackup(backup)).toMatchObject({ sessions: 1, trials: 9, skipped: 0 });
+    const back = await allProgressionTrials();
+    expect(back).toHaveLength(6);
+    expect(back[0]).toMatchObject({ roots: [0, 5, 7], answer: [0, 2, 7], correct: [true, false, true] });
+    expect((await importBackup(backup)).trials).toBe(0);
   });
 });
 

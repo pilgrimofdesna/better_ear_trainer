@@ -8,6 +8,7 @@ import { DEGREE_LABELS, LABEL_KINDS, midiToHz, type LabelKind } from '../music/t
 import { archiveOldTrials, exportBackup, exportBackupText, importBackup, storageInfo, requestPersistence } from '../data/db';
 import { inViewer, saveViaViewer, uploadLog } from '../data/cloud';
 import { isNative, shareBackup } from '../data/native';
+import { loadStars } from './stars';
 
 const CONTEXTS: { id: ContextKind; name: string }[] = [
   { id: 'cadence', name: '카덴스' },
@@ -100,6 +101,7 @@ export function SettingsPage() {
       'import',
       async () => {
         const r = await importBackup(f);
+        void loadStars().catch(() => {});
         if (!r.sessions && !r.trials && !r.followups) return '새로 가져온 기록이 없어요 (이미 모두 들어 있어요)';
         const skipped = r.skipped ? ` · 세션이 없는 기록 ${r.skipped}개는 건너뜀` : '';
         return `가져옴: 세션 ${r.sessions}개, 문제 ${r.trials}개${skipped}`;
@@ -165,6 +167,13 @@ export function SettingsPage() {
             </button>
           ))}
         </div>
+        <label class="field">
+          <span>두 번 이어 틀리면 맥락 다시 들려주기</span>
+          <input type="checkbox" checked={!!s.rescue} onChange={() => patch((x) => (x.rescue = !x.rescue))} />
+        </label>
+        <p class="muted small">
+          맥락을 한 번 듣고 여러 문제를 풀 때, 두 번 이어 틀리면 조를 놓친 것으로 보고 같은 맥락을 다시 들려줘요. 꺼 두면 그때 버튼으로 물어봐요. 멜로디와 화음 진행은 절반도 못 맞혀야 틀린 것으로 쳐요. 시험에서는 하지 않아요.
+        </p>
         <label class="field">
           <span>기준음 연속 디튠 (±50센트, 버튼으로 답할 때)</span>
           <input type="checkbox" checked={s.detune} onChange={() => patch((x) => (x.detune = !x.detune))} />
@@ -359,8 +368,12 @@ export function SettingsPage() {
           <input type="checkbox" checked={!!s.fluteBreath} onChange={() => patch((x) => (x.fluteBreath = !x.fluteBreath))} />
         </label>
         <label class="field">
-          <span>틀리면 고른 답과 정답을 이어서 들려주기</span>
+          <span>틀리면 정답과 고른 답을 이어서 들려주기</span>
           <input type="checkbox" checked={s.autoCompare ?? true} onChange={() => patch((x) => (x.autoCompare = !(x.autoCompare ?? true)))} />
+        </label>
+        <label class="field">
+          <span>누를 때와 틀렸을 때 진동</span>
+          <input type="checkbox" checked={!!s.vibrate} onChange={() => patch((x) => (x.vibrate = !x.vibrate))} />
         </label>
         <label class="field">
           <span>정답이면 자동으로 다음 문제</span>

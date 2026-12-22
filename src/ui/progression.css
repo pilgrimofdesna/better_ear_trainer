@@ -1,0 +1,70 @@
+/* ---- 화음 진행 듣기: the star chart ---- */
+/* Tints say what a chord does in the key: blue rests, violet leaves home, green pulls back. */
+:root {
+  --fam-t: #8fbaff;
+  --fam-s: #b794ff;
+  --fam-d: #6fd9b0;
+}
+.chart { width: 100%; height: auto; display: block; overflow: visible; }
+.neb-veil stop { stop-color: #93a2d8; }
+.neb-T stop { stop-color: var(--fam-t); }
+.neb-S stop { stop-color: var(--fam-s); }
+.neb-D stop { stop-color: var(--fam-d); }
+.neb-wrong stop { stop-color: var(--bad); }
+.neb-bass stop { stop-color: var(--gold); }
+.neb-upper stop { stop-color: var(--sky); }
+
+.chart .cloud { opacity: 0.3; transition: opacity 0.25s; }
+.chart .cloud.heard { opacity: 0.5; }
+.chart .cloud.known { opacity: 0.62; }
+.chart .cloud.on { opacity: 1; }
+/* the harmony stays as a haze behind the lines it was unpacked into */
+.chart.unpacked .cloud ellipse { opacity: 0.4; }
+.chart.unpacked .cloud.on ellipse { opacity: 0.6; }
+
+.num, .chart .num { font-family: Georgia, 'Noto Serif', 'Times New Roman', serif; }
+.chart .num { font-size: 14px; font-weight: 700; }
+.chart .num.T { fill: var(--fam-t); }
+.chart .num.S { fill: var(--fam-s); }
+.chart .num.D { fill: var(--fam-d); }
+.chart .num.wrong { fill: var(--bad); }
+.chart .num.tail { font-size: 12px; font-weight: 400; opacity: 0.75; }
+
+.chart .voice path { fill: none; stroke-width: 1; stroke-linejoin: round; }
+.chart .voice .far { opacity: 0.2; }
+.chart .voice .near { opacity: 0.75; }
+.chart .voice.bass path { stroke: var(--gold); }
+.chart .voice.upper path { stroke: var(--sky); }
+.chart .star { opacity: 0.5; }
+.chart .star.past { opacity: 0.95; }
+.chart .star.on { opacity: 1; }
+.chart .star.bass { fill: var(--gold); }
+.chart .star.upper { fill: #cfe5ff; }
+.chart .star text { font-size: 11px; font-weight: 600; fill: var(--ink); }
+
+.mini.white { fill: rgba(214, 222, 250, 0.2); }
+.mini.black { fill: #0a0f24; stroke: rgba(160, 180, 255, 0.28); stroke-width: 0.6; }
+.mini.lit { fill: var(--sky); stroke: none; }
+.mini.lit.bass { fill: var(--gold); }
+.mini.lit.S { fill: var(--fam-s); }
+.mini.lit.D { fill: var(--fam-d); }
+.mini.lit.wrong { fill: var(--bad); }
+.chart .do { fill: var(--gold); opacity: 0.85; }
+
+/* ---- the trainer under it ---- */
+.prog-stage { width: 100%; display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+/* one slot under each cloud */
+.prog-slots { display: grid; grid-template-columns: repeat(var(--n), 1fr); justify-items: center; }
+.prog-slots .slot { min-width: 56px; padding: 0 8px; }
+.prog-slots .slot .fix { font-size: 14px; margin-top: 3px; }
+.pad.numerals { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.pad.numerals .deg { font-size: 19px; }
+.pad.numerals .deg.T { box-shadow: inset 0 3px 0 -1px var(--fam-t); }
+.pad.numerals .deg.S { box-shadow: inset 0 3px 0 -1px var(--fam-s); }
+.pad.numerals .deg.D { box-shadow: inset 0 3px 0 -1px var(--fam-d); }
+.fam { font-weight: 600; }
+.fam.T { color: var(--fam-t); }
+.fam.S { color: var(--fam-s); }
+.fam.D { color: var(--fam-d); }
+
+@media (prefers-reduced-motion: reduce) { .chart .cloud { transition: none; } }

@@ -212,8 +212,10 @@ export function generateMelody(opts: MelodyOptions, maxAttempts = 400): Melody {
   const whole = all.length ? all : [...SCALES[opts.mode]];
   const chromatic = whole.filter((p) => !inScale(p, opts.mode));
   // A set share only makes sense when chromatic tones are a colour on top of the whole
-  // scale; in a sparse custom set every degree is there to be asked.
-  const shared = opts.chromaticShare !== undefined && chromatic.length > 0 && SCALES[opts.mode].every((p) => whole.includes(p));
+  // scale; in a sparse custom set every degree is there to be asked. Do may be missing: over a
+  // drone it is never asked. (Up to v0.13 that counted as sparse, and with a drone the share
+  // did nothing.)
+  const shared = opts.chromaticShare !== undefined && chromatic.length > 0 && SCALES[opts.mode].every((p) => p === 0 || whole.includes(p));
   const withChromatic = shared && Math.random() < opts.chromaticShare!;
   const pool = shared && !withChromatic ? whole.filter((p) => inScale(p, opts.mode)) : whole;
   const o: Opts = { maxLeap: 7, low: -5, high: 19, leapBias: 0, ...opts, pool };
@@ -241,7 +243,8 @@ export function generateMelody(opts: MelodyOptions, maxAttempts = 400): Melody {
     if (!backup || cand.keyMargin > backup.keyMargin) backup = cand;
   }
   // With the whole scale in the pool the chromatic degree is only a colour: keep the key
-  // clear rather than force it. A sparse custom pool may have no other way to ask it.
+  // clear rather than force it. A sparse custom pool may have no other way to ask it, and over
+  // a drone (no do in the pool) the drone keeps the key.
   const fullScale = SCALES[o.mode].every((p) => o.pool.includes(p));
   const found = (fullScale ? pass : null) ?? best ?? pass ?? backup;
   if (found) return found;

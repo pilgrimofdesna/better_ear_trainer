@@ -44,7 +44,7 @@ const PROGRESSIONS: Record<Mode, string[][]> = {
 };
 
 /** All close-position voicings (3 upper voices) of a chord within [lo, hi]. */
-function voicings(chord: number[], lo: number, hi: number): number[][] {
+export function voicings(chord: number[], lo: number, hi: number): number[][] {
   const pcs = chord.map((s) => ((s % 12) + 12) % 12);
   const out: number[][] = [];
   for (let bottom = lo; bottom <= hi; bottom++) {
@@ -60,7 +60,7 @@ function voicings(chord: number[], lo: number, hi: number): number[][] {
   return out;
 }
 
-const moveCost = (a: number[], b: number[]) => a.reduce((s, x, i) => s + Math.abs(x - b[i]), 0);
+export const moveCost = (a: number[], b: number[]) => a.reduce((s, x, i) => s + Math.abs(x - b[i]), 0);
 
 function cadence(mode: Mode): ContextPhrase {
   const prog = pick(PROGRESSIONS[mode]);

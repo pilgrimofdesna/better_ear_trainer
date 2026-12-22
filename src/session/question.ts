@@ -88,6 +88,12 @@ export interface BuildArgs {
   cutContext?: ContextPhrase | null; // keyboard: the key's context, skipped before it ended, to play with this question
 }
 
+/** Whether question `index` of a session starts a new key, with a context of its own. `prev` is the question before it. */
+export function opensKey(s: Settings, exercise: DegreeExercise, prev: Pick<Question, 'keyRun'> | null, index: number): boolean {
+  if (!s[exercise].keys) return index % Math.max(1, s.contextEvery) === 0;
+  return prev?.keyRun === undefined || prev.keyRun + 1 >= KEY_RUN;
+}
+
 /** On the piano keyboard every key is an answer, in the scale or not. */
 const ALL_KEYS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
@@ -103,7 +109,7 @@ export function buildQuestion(a: BuildArgs): Question {
   // comes once, when the key starts; 맥락부터 plays it again.
   const kb = ex.keys ? s.keyboard : null;
   const run = kb && prevQ?.keyRun !== undefined ? prevQ.keyRun + 1 : 0;
-  const newKey = !a.prevRef || (kb ? run === 0 || run >= KEY_RUN : a.index % Math.max(1, s.contextEvery) === 0);
+  const newKey = !a.prevRef || opensKey(s, a.exercise, prevQ, a.index);
   const kbRef = kb && newKey ? keyboardReference(pick(modes), kb, a.prevRef?.tonicPc) : null;
   // Drone: always, or drawn per question (independent of the random/biased slot, so the
   // with/without comparison stays fair). The drone is do, so do isn't asked over it.
@@ -116,7 +122,7 @@ export function buildQuestion(a: BuildArgs): Question {
     const withoutDo = degrees.filter((p) => p !== 0);
     return droneOn && withoutDo.length ? withoutDo : degrees;
   };
-  const timbres: TimbreId[] = s.timbres.length ? s.timbres : ['glass'];
+  const timbres: TimbreId[] = kb?.piano ? ['piano'] : s.timbres.length ? s.timbres : ['glass'];
   let contextTimbre = pick(timbres);
   const biased = slot.selection === 'biased';
   // second of a weak-spot pair, right after its first

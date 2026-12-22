@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { VOICES } from './timbres';
+import { pianoZone, renderPiano } from './piano';
 
 // Minimal recording stand-in for the Web Audio graph the voices build.
 type Ev = { kind: 'set' | 'lin' | 'target'; v: number; t: number; tau?: number };
@@ -154,6 +155,54 @@ describe('harp', () => {
     const ctx2 = new Ctx(22050);
     for (let i = 0; i < 2000; i++) play('harp', ctx2, 110 * 2 ** (Math.random() * 2));
     expect(ctx2.buffers).toBeLessThanOrEqual(25);
+  });
+});
+
+describe('piano', () => {
+  const rms = (d: Float32Array, from: number, to: number) => Math.sqrt(d.slice(from, to).reduce((s, x) => s + x * x, 0) / (to - from));
+
+  it('plays the exact frequency, from a note rendered at most a tone and a half away', () => {
+    const sr = 48000;
+    for (const freq of [82.4, 110, 185, 262, 262 * 2 ** (0.37 / 12), 440, 698.5, 1046.5]) {
+      const ctx = new Ctx(sr);
+      play('piano', ctx, freq);
+      const src = ctx.bufSrcs[0];
+      const rate = src.playbackRate.value;
+      expect(Math.abs(cents(rate, 1))).toBeLessThanOrEqual(150.001);
+      // two strings a third of a cent to either side: their middle is the pitch
+      expect(Math.abs(cents(peakFreq(src.buffer.getChannelData(0), sr, freq / rate) * rate, freq))).toBeLessThan(1);
+    }
+  });
+
+  it('is equally loud all over the keyboard, starts from silence and dies away', () => {
+    const sr = 32000;
+    for (let zone = 33; zone <= 96; zone += 9) {
+      const d = renderPiano(440 * 2 ** ((zone - 69) / 12), sr, 2);
+      expect(rms(d, 0, Math.floor(0.35 * sr))).toBeCloseTo(0.2, 3);
+      expect(Math.abs(d[0])).toBeLessThan(0.01);
+      expect(Math.max(...d.map(Math.abs))).toBeLessThan(1.15);
+      expect(rms(d, 1.7 * sr, 2 * sr)).toBeLessThan(0.6 * rms(d, 0, 0.3 * sr));
+    }
+  });
+
+  it('is the same note every time, and one zone serves three keys', () => {
+    expect(renderPiano(262, 22050, 0.2)).toEqual(renderPiano(262, 22050, 0.2));
+    expect([68, 69, 70].map((m) => pianoZone(440 * 2 ** ((m - 69) / 12)))).toEqual([69, 69, 69]);
+    const ctx = new Ctx(16000);
+    for (const m of [68, 69, 70, 71]) play('piano', ctx, 440 * 2 ** ((m - 69) / 12));
+    expect(ctx.buffers).toBe(2);
+  });
+
+  it('is damped at the end of the note, and never plays past its buffer', () => {
+    for (const [freq, dur] of [[110, 0.5], [440, 0.5], [1046, 6], [98, 6]]) {
+      const ctx = new Ctx(16000);
+      play('piano', ctx, freq, 2, dur);
+      const src = ctx.bufSrcs[0];
+      const g = ctx.gains[0].gain;
+      expect(src.stopAt - 2).toBeLessThanOrEqual(src.buffer.duration / src.playbackRate.value);
+      expect(gainAt(g, src.stopAt) / gainAt(g, 2.01)).toBeLessThan(0.004);
+      if (dur < 1) expect(src.stopAt - 2).toBeCloseTo(dur + 0.55, 6);
+    }
   });
 });
 

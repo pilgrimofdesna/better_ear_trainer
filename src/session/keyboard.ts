@@ -85,11 +85,14 @@ const BLACK_WIDTH = 13.7 / 23.5;
 const WHITE_AT = [0, -1, 1, -1, 2, 3, -1, 4, -1, 5, -1, 6];
 const BLACK_CENTRE: Record<number, number> = { 1: 0.9, 3: 2.1, 6: 3.86, 8: 5, 10: 6.14 };
 
-export const pianoKeys: PianoKey[] = Array.from({ length: KEYBOARD_KEYS }, (_, key) => {
-  const p = key % 12;
-  const from = 7 * Math.floor(key / 12);
-  return p in BLACK_CENTRE
-    ? { key, black: true, left: from + BLACK_CENTRE[p] - BLACK_WIDTH / 2, width: BLACK_WIDTH }
-    : { key, black: false, left: from + WHITE_AT[p], width: 1 };
-});
+/** `count` keys laid out from a C upward. */
+export const layKeys = (count: number): PianoKey[] =>
+  Array.from({ length: count }, (_, key) => {
+    const p = key % 12;
+    const from = 7 * Math.floor(key / 12);
+    return p in BLACK_CENTRE
+      ? { key, black: true, left: from + BLACK_CENTRE[p] - BLACK_WIDTH / 2, width: BLACK_WIDTH }
+      : { key, black: false, left: from + WHITE_AT[p], width: 1 };
+  });
+export const pianoKeys = layKeys(KEYBOARD_KEYS);
 export const WHITE_KEYS = pianoKeys.filter((k) => !k.black).length;

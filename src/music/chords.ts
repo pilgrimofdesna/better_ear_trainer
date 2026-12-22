@@ -177,6 +177,37 @@ export function soundingShape(q: Quality, inversion: number): { shape: Shape; in
 
 export const SHAPE_NAMES: Record<Shape, string> = { ...CHORD_NAMES, quartal: 'sus (4도 쌓기)' };
 
+// How far each chord tone (root, middle, top) moves when a restless chord lets go.
+const PULL: Partial<Record<Quality, readonly [number, number, number]>> = {
+  dim: [1, -2, -1],
+  aug: [0, 1, 1],
+  sus4: [0, -1, 0],
+  sus2: [0, 2, 0],
+};
+
+/**
+ * 풀림 듣기 (since v0.14): the notes a restless chord moves to, each voice by a step at most, or
+ * null for a major or minor triad, which rests as it is.
+ *
+ * Why it exists: in the log of December 2026 aug was heard as dim in 12 of 35 questions, and dim
+ * as aug in 8 of 19 in root position. Struck alone they are two evenly stacked, tense chords. What
+ * tells them apart in music is where the tension goes: the tritone of a dim closes inward to a
+ * third, the upper voices of an aug push outward. So after the answer the chord can be heard letting go.
+ */
+export function resolutionOf(q: Quality, inversion: number): number[] | null {
+  const pull = PULL[q];
+  if (!pull) return null;
+  const n = turns(inversion);
+  return voicing(q, n).map((x, i) => x + pull[(i + n) % 3]);
+}
+
+export const PULL_NAMES: Partial<Record<Quality, string>> = {
+  dim: '안으로 좁혀지며 풀려요',
+  aug: '바깥으로 벌어지며 풀려요',
+  sus4: '4가 3으로 내려와 풀려요',
+  sus2: '2가 3으로 올라가 풀려요',
+};
+
 export type ChordPlay = 'block' | 'arp';
 
 /** Seconds between the note onsets of a rolled chord. */

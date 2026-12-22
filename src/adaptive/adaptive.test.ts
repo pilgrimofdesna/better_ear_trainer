@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BlockSchedule, RetryQueue, SELECTION_RECENCY, WeaknessModel, latency, noteLatencies, outcomes, trialOk, units, withHints } from './model';
-import { analyze, mastery, patternHits, pct, wilson } from './stats';
+import { analyze, keyHold, mastery, nightOf, nightPoints, patternHits, pct, wilson } from './stats';
 import { buildQuestion, type Question } from '../session/question';
 import { DEFAULTS, type Settings } from '../settings';
 import { pc } from '../music/theory';
@@ -158,16 +158,22 @@ interface SimOpts {
   at?: Partial<TrialRec>;
 }
 
-/** Runs sessions the way the trainer does: model rebuilt from history, fresh schedule per session. */
+/** The same record `ms` later. */
+function later(t: TrialRec, ms: number): TrialRec {
+  const on = (x: number) => x + ms;
+  return { ...t, tPresented: on(t.tPresented), tAudioStart: on(t.tAudioStart), tAudioEnd: on(t.tAudioEnd), tSubmit: on(t.tSubmit), tPlays: t.tPlays?.map(on), tInputs: t.tInputs.map(on) };
+}
+const DAY = 86_400_000;
+
+/** Runs sessions the way the trainer does: model rebuilt from history, fresh schedule per session. One session a day, always at the same hour. */
 function simulate(o: SimOpts): TrialRec[] {
   const s = o.s ?? DEFAULTS;
   const trials: TrialRec[] = [];
-  let i = 0;
   for (let si = 0; si < o.sessions; si++) {
     const model = new WeaknessModel(trials);
     const schedule = new BlockSchedule();
     let prev: Question | null = null;
-    for (let k = 0; k < o.perSession; k++, i++) {
+    for (let k = 0; k < o.perSession; k++) {
       const q = buildQuestion({
         exercise: o.exercise,
         s,
@@ -177,7 +183,7 @@ function simulate(o: SimOpts): TrialRec[] {
         prevRef: prev,
         prevTargetPc: prev ? pc(prev.target[prev.target.length - 1]) : null,
       });
-      const t = record(q, o.answer(q, prev), i, 1500, { sessionId: si + 1, index: k, ...o.at });
+      const t = later(record(q, o.answer(q, prev), k, 1500, { sessionId: si + 1, index: k, ...o.at }), si * DAY);
       model.add(t);
       trials.push(t);
       prev = q;
@@ -198,9 +204,9 @@ describe('weak-pattern trend', () => {
       seed(k);
       const flat = (q: Question) => [Math.random() < 0.75 ? pc(q.target[0]) : wrongChoice(q, q.target[0])];
       const a = analyze(simulate({ exercise: 'single', sessions: 30, perSession: 40, answer: flat }));
-      expect(a.sessions).toHaveLength(30);
-      early.push(...a.sessions.slice(1, 20).map((p) => p.weakRandom));
-      recent.push(...a.sessions.slice(-3).map((p) => p.weakRandom));
+      expect(a.nights).toHaveLength(30);
+      early.push(...a.nights.slice(1, 20).map((p) => p.weakRandom));
+      recent.push(...a.nights.slice(-3).map((p) => p.weakRandom));
     }
     const e = sum(early);
     const r = sum(recent);
@@ -217,7 +223,7 @@ describe('weak-pattern trend', () => {
     const last = trials[trials.length - 1].sessionId;
     // the same log with the last session's results reversed
     const flipped = trials.map((t) => (t.sessionId === last ? { ...t, correct: t.correct.map((c) => !c), allCorrect: !t.allCorrect } : t));
-    expect(analyze(flipped).sessions.slice(0, -1)).toEqual(analyze(trials).sessions.slice(0, -1));
+    expect(analyze(flipped).nights.slice(0, -1)).toEqual(analyze(trials).nights.slice(0, -1));
   });
 });
 
@@ -660,5 +666,56 @@ describe('wilson interval', () => {
     expect(hi2 - lo2).toBeLessThan(0.1);
     expect(wilson(0, 0)).toEqual([0, 1]);
     expect(wilson(10, 10)[1]).toBe(1);
+  });
+});
+
+describe('nights', () => {
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 30).getTime();
+
+  it('run from noon to noon, so one sitting past midnight is one night', () => {
+    expect(nightOf(at(20, 23))).toBe(nightOf(at(21, 2)));
+    expect(nightOf(at(20, 13))).toBe(nightOf(at(21, 11)));
+    expect(nightOf(at(21, 13))).toBe(nightOf(at(20, 13)) + 1);
+  });
+
+  it('the trend has one point a night, random questions only', () => {
+    const t = (tPresented: number, ok: boolean, selection: 'random' | 'biased' = 'random') => ({ tPresented, ok, selection });
+    const points = nightPoints([t(at(20, 23), true), t(at(21, 1), false), t(at(21, 2), true, 'biased'), t(at(21, 22), true)], (x) => [x.ok]);
+    expect(points.map((p) => p.random)).toEqual([{ ok: 1, n: 2 }, { ok: 1, n: 1 }]);
+  });
+});
+
+describe('how well a key holds', () => {
+  const run = (hits: boolean[], at: (i: number) => Partial<TrialRec> = () => ({})): TrialRec[] => {
+    const slot = { selection: 'random' as const, blockPos: 0, pairPos: 0 };
+    return hits.map((ok, i) => {
+      const q = buildQuestion({ exercise: 'single', s: { ...DEFAULTS, contextEvery: 12 }, slot, model: new WeaknessModel([]), index: i, prevRef: null, prevTargetPc: null });
+      const p = pc(q.target[0]);
+      return record(q, [ok ? p : (p + 1) % 12], i, 1500, { sessionId: 1, contextPlayed: i === 0, drone: false, ...at(i) });
+    });
+  };
+  const ns = (h: { since: { n: number }[] }) => h.since.map((r) => r.n);
+
+  it('counts random questions by how many came after the context', () => {
+    const { none, drone } = keyHold(run(Array(12).fill(true)));
+    expect(ns(none)).toEqual([1, 3, 4, 4]);
+    expect(ns(drone)).toEqual([0, 0, 0, 0]);
+  });
+
+  it('hearing the context again, or a new session, starts the count anew', () => {
+    expect(ns(keyHold(run(Array(6).fill(true), (i) => (i === 3 ? { contextReplays: 1 } : {}))).none)).toEqual([2, 4, 0, 0]);
+    expect(ns(keyHold(run(Array(6).fill(true), (i) => ({ sessionId: i < 3 ? 1 : 2 }))).none)).toEqual([2, 4, 0, 0]);
+  });
+
+  it('looks at the answer after two alike in a row', () => {
+    const { none } = keyHold(run([true, true, false, false, false, true]));
+    expect(none.after.hits).toEqual({ ok: 0, n: 1 }); // hit hit > miss
+    expect(none.after.misses).toEqual({ ok: 1, n: 2 }); // miss miss > miss, miss miss > hit
+  });
+
+  it('keeps questions over a drone apart', () => {
+    const { none, drone } = keyHold(run([true, true, true], () => ({ drone: true })));
+    expect(none.after.hits.n).toBe(0);
+    expect(drone.after.hits).toEqual({ ok: 1, n: 1 });
   });
 });

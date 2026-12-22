@@ -33,7 +33,7 @@ npm run build && npx cap sync android
 cd android && ./gradlew assembleDebug   # → android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`JAVA_HOME`은 Android Studio에 든 JDK(`C:Program FilesAndroidAndroid Studiojbr`)를 가리키면 돼요. `@capacitor/filesystem`이 Java 21 도구를 요구하지만 `android/build.gradle`이 그 요구를 실행 중인 JDK로 돌려요 (바이트코드는 Java 21 그대로).
+`JAVA_HOME`은 Android Studio에 든 JDK(`C:\Program Files\Android\Android Studio\jbr`)를 가리키면 돼요. `@capacitor/filesystem`이 Java 21 도구를 요구하지만 `android/build.gradle`이 그 요구를 실행 중인 JDK로 돌려요 (바이트코드는 Java 21 그대로).
 
 ## 개발
 
@@ -52,12 +52,15 @@ npm run build
 | `src/music/theory.ts` | 디그리, 스케일, 해결 선율 |
 | `src/music/context.ts` | 맥락 풀 (카덴스, 드론, 스케일, 아르페지오; 보이싱·음역·최상단 음 무작위) |
 | `src/music/melody.ts` | 전조를 피하는 멜로디 생성 + Krumhansl–Schmuckler 검증 |
-| `src/audio/` | Web Audio 합성 음색 6종, 재생 엔진 |
+| `src/audio/` | Web Audio 합성 음색 7종(피아노는 `piano.ts`), 재생 엔진 |
 | `src/session/question.ts` | 연속 기준음(±50센트), 랜덤/편향 문제 생성 (약점 → 같은 조에서 헷갈리는 짝) |
 | `src/adaptive/model.ts` | 4문제 블록(랜덤 2 + 편향 2), 장/단조별 약점 패턴 베타 모델, 혼동 짝, 난이도 조절, 틀린 음 다시 내기 |
 | `src/adaptive/stats.ts` | 랜덤 vs 약점 비교, 찍기 보정(오경보율, d′), 음별 숙련 단계, 딕테이션 오류 유형, 신뢰 구간 |
 | `src/data/db.ts` | IndexedDB 추가 전용 기록, gzip 보관, 백업과 기기 간 병합 |
 | `src/music/chords.ts` | 3화음 성질 6종(Maj, min, dim, aug, sus4, sus2), 자리바꿈, 답 버튼 |
 | `src/session/chordQuestion.ts`, `src/adaptive/chord.ts` | 코드 문제 출제(근음·음역·음색·들려주기), 코드별 약점 모델과 통계 |
+| `src/music/progression.ts`, `src/music/unfold.ts` | 조 안의 화음 진행과 보이싱, 그 화음을 펼침화음과 두 성부로 풀어 짓기 |
+| `src/session/progressionQuestion.ts`, `src/session/progressionScenes.ts`, `src/adaptive/progression.ts` | 화음 진행 문제 출제, 답한 뒤 들려주는 장면, 화음별 약점 모델과 통계 |
+| `src/session/keyboard.ts`, `src/session/exam.ts`, `src/session/rescue.ts` | 건반 모드, 시험 모드, 조 되찾기 |
 | `src/data/native.ts` | 안드로이드 앱에서만: 백업 공유, 뒤로 가기 |
-| `src/ui/` | 화면 (홈, 훈련, 코드 훈련, 통계, 설정, 밤하늘 배경) |
+| `src/ui/` | 화면 (홈, 훈련, 코드 훈련, 화음 진행 훈련, 통계, 설정, 밤하늘과 은하) |

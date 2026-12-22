@@ -34,6 +34,7 @@ export function DegreePad({
   disabled = false,
   octaves,
   resetKey,
+  lit = null,
 }: {
   choices: number[];
   mode: Mode;
@@ -43,6 +44,7 @@ export function DegreePad({
   disabled?: boolean; // dimmed and ignoring touches, e.g. while the context plays
   octaves?: number[]; // side-by-side octave blocks to scroll through (e.g. [-1, 0, 1])
   resetKey?: unknown; // changes with each question: scroll back to the middle octave
+  lit?: { pc: number; oct: number } | null; // the note sounding now, after the answer
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -57,7 +59,7 @@ export function DegreePad({
   const button = (p: number, style?: Record<string, string>, oct = 0) => (
     <button
       key={p}
-      class={`deg ${layout[p].acc ? 'acc' : ''} ${marks[p] ?? ''}`}
+      class={`deg ${layout[p].acc ? 'acc' : ''} ${marks[p] ?? ''} ${lit?.pc === p && (!octaves || lit.oct === oct) ? 'lit' : ''}`}
       style={style}
       aria-disabled={disabled}
       aria-label={labelFor(big, p, mode, tonicPc)}

@@ -2,6 +2,7 @@ import { render } from 'preact';
 import './styles.css';
 import { App } from './ui/App';
 import { startSky } from './ui/sky';
+import { loadStars } from './ui/stars';
 import { archiveOldTrials, requestPersistence } from './data/db';
 import { isNative } from './data/native';
 
@@ -9,6 +10,7 @@ startSky(document.getElementById('sky') as HTMLCanvasElement);
 render(<App />, document.getElementById('app')!);
 
 void requestPersistence();
+void loadStars().catch((e) => console.error('stars not counted', e));
 // keep the live table small; older trials move into gzip archives (nothing is dropped)
 void archiveOldTrials(20000).catch(() => {});
 

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { go } from './App';
+import { MISS, TAP, buzz } from './buzz';
 import { skyFlash } from './sky';
+import { addStars, starsOf } from './stars';
 import { rememberExercise, settings } from '../settings';
-import { audio, audioDiag, playEvents, setVolume, stopAll, wallClock } from '../audio/engine';
+import { audio, audioDiag, playEvents, readyPiano, setVolume, stopAll, wallClock } from '../audio/engine';
 import { BlockSchedule, SELECTION_RECENCY } from '../adaptive/model';
 import { ChordModel } from '../adaptive/chord';
 import { buildChordQuestion, type ChordQuestion } from '../session/chordQuestion';
@@ -14,6 +16,7 @@ import {
   type ChordAnswer,
   type Quality,
   CHORD_NAMES,
+  PULL_NAMES,
   QUALITIES,
   answerButtons,
   chordEvents,
@@ -21,6 +24,7 @@ import {
   formula,
   inversionsOf,
   qualitiesOf,
+  resolutionOf,
   separateEvents,
   soundOf,
   voicing,
@@ -60,7 +64,7 @@ export function ChordTrainer() {
   const [result, setResult] = useState<boolean | null>(null);
   const [compared, setCompared] = useState<Quality | null>(null); // the chord played as "what you chose"
   const [hinted, setHinted] = useState(false);
-  const [heard, setHeard] = useState<{ quality: Quality; inversion: number } | null>(null); // last chord played after the answer
+  const [heard, setHeard] = useState(''); // what was played last after the answer
   const [tally, setTally] = useState({ n: 0, ok: 0, streak: 0 });
   const [notice, setNotice] = useState('');
 
@@ -82,6 +86,7 @@ export function ChordTrainer() {
     probes: 0,
     postReplays: 0,
     postSpreads: 0,
+    postResolves: 0,
     susTurn: null as Quality | null, // which sus the merged button plays next
     lastSubmit: null as number | null,
     answered: null as { trialId: Promise<number>; sessionId: number } | null, // followup not written yet
@@ -125,19 +130,21 @@ export function ChordTrainer() {
     const a = st.answered;
     if (!a) return;
     if (final) st.answered = null;
-    if (!st.probes && !st.postReplays && !st.postSpreads) return;
+    if (!st.probes && !st.postReplays && !st.postSpreads && !st.postResolves) return;
     const f = {
       sessionId: a.sessionId,
       probes: st.probes,
       postReplays: st.postReplays,
       postContextReplays: 0,
       ...(st.postSpreads ? { postSpreads: st.postSpreads } : {}),
+      ...(st.postResolves ? { postResolves: st.postResolves } : {}),
       tLeave: wall(),
     };
     // each followup row holds only the listening since the previous one
     st.probes = 0;
     st.postReplays = 0;
     st.postSpreads = 0;
+    st.postResolves = 0;
     a.trialId.then((trialId) => addFollowup({ trialId, ...f })).catch((e) => console.error('followup not saved', e));
   }
 
@@ -145,6 +152,7 @@ export function ChordTrainer() {
 
   useEffect(() => {
     setVolume(settings.value.volume);
+    if (settings.value.timbres.includes('piano')) readyPiano();
     rememberExercise('chord');
     // storage can be blocked (private mode, sandboxed frame); training still works without it
     r.current.sessionId = startSession('chord', settings.value).catch(() => -1);
@@ -153,13 +161,19 @@ export function ChordTrainer() {
         if (id > 0) await db.sessions.update(id, { audio: audioDiag() });
       })
       .catch(() => {});
+    let left = false;
     allChordTrials()
       .then((ts) => {
         r.current.history = ts;
         r.current.model = new ChordModel(ts, SELECTION_RECENCY);
       })
       .catch(() => {})
-      .finally(() => setPhase('ready'));
+      .finally(() => {
+        if (left) return;
+        setPhase('ready');
+        // the page before the first question explains the exercise; who has done it this way before goes straight in
+        if (r.current.history.some((t) => !!t.exam === r.current.exam)) next();
+      });
     // The back gesture, swiping the app away or a tab discard leave without unmounting, and a
     // hidden page may never come back, so wrap up on hide too (endSession just moves endedAt).
     const onHide = () => {
@@ -172,6 +186,7 @@ export function ChordTrainer() {
     document.addEventListener('visibilitychange', onVisibility);
     addEventListener('pagehide', onHide);
     return () => {
+      left = true;
       document.removeEventListener('visibilitychange', onVisibility);
       removeEventListener('pagehide', onHide);
       clearTimers();
@@ -220,6 +235,7 @@ export function ChordTrainer() {
     st.probes = 0;
     st.postReplays = 0;
     st.postSpreads = 0;
+    st.postResolves = 0;
     st.susTurn = null;
     st.tPresented = wall();
     setQ(question);
@@ -227,7 +243,7 @@ export function ChordTrainer() {
     setResult(null);
     setCompared(null);
     setHinted(false);
-    setHeard(null);
+    setHeard('');
     play(question, LEAD);
   }
 
@@ -236,6 +252,17 @@ export function ChordTrainer() {
     const { events } =
       question.play === 'arp' ? separateEvents(question.notes) : chordEvents(question.notes, { play: 'arp', dur: 1.2 });
     playEvents(events, question.refHz, question.timbre, { delay });
+  }
+
+  /** The chord letting go: struck, then every voice moves to where it pulls (music/chords.ts, resolutionOf). */
+  function resolveEvents(question: ChordQuestion, from: number) {
+    const to = resolutionOf(question.quality, question.inversion);
+    if (!to) return [];
+    const at = to.map((n) => n + 12 * question.registerOctave);
+    return [
+      ...chordEvents(question.notes, { play: 'block', dur: 0.8, from }).events,
+      ...chordEvents([...new Set(at)], { play: 'block', dur: 1.3, from: from + 0.85 }).events,
+    ];
   }
 
   async function submit(question: ChordQuestion, answer: ChordAnswer) {
@@ -293,6 +320,7 @@ export function ChordTrainer() {
     st.answered = { trialId, sessionId };
     st.last = { trialId, sessionId, rec, voided: false };
     st.history.push(rec);
+    addStars(starsOf(rec));
     st.model.add(rec);
     st.lastSubmit = tSubmit;
     st.index++;
@@ -313,7 +341,7 @@ export function ChordTrainer() {
     setResult(correct);
     setCompared(cmp ? chosen : null);
     setHinted(st.aided > 0);
-    if (!correct) navigator.vibrate?.([25, 50, 25]);
+    if (!correct) buzz(MISS);
 
     if (correct) {
       // the chord once more, rolled quickly upward, then on to the next
@@ -323,17 +351,20 @@ export function ChordTrainer() {
       if (settings.value.autoNext) advanceLater((res.end - audio().currentTime) * 1000 + ADVANCE_PAUSE_MS);
       return;
     }
-    // wrong: the chord that was chosen, the real one, then the real one rolled, all on the
-    // same root so only the quality differs
+    // wrong: the real chord, the one that was chosen, then the real one rolled, all on the same
+    // root so only the quality differs. The real one comes first since v0.14: half of the misses
+    // were left behind within 1.5 s, before or just as it sounded. A chord that pulls somewhere
+    // is heard letting go at the end.
     const events = [];
     let t = 0;
     if (cmp) {
-      events.push(...chordEvents(notesOn(question, chosen).notes, { play: 'block', dur: 0.9, from: t }).events);
-      t += 1.1;
-      events.push(...chordEvents(question.notes, { play: 'block', dur: 0.9, from: t }).events);
-      t += 1.1;
+      events.push(...chordEvents(question.notes, { play: 'block', dur: 0.75, from: t }).events);
+      t += 0.9;
+      events.push(...chordEvents(notesOn(question, chosen).notes, { play: 'block', dur: 0.75, from: t }).events);
+      t += 1.0;
     }
-    events.push(...chordEvents(question.notes, { play: 'arp', dur: 0.8, step: 0.2, from: t }).events);
+    const roll = chordEvents(question.notes, { play: 'arp', dur: 0.8, step: 0.2, from: t });
+    events.push(...roll.events, ...resolveEvents(question, roll.length + 0.15));
     playEvents(events, question.refHz, question.timbre, { delay: 0.15 });
   }
 
@@ -356,12 +387,12 @@ export function ChordTrainer() {
       const { notes, inversion } = notesOn(q, quality);
       const { events } = chordEvents(notes, { play: q.play, dur: 1.0, step: q.rollStep });
       playEvents(events, q.refHz, q.timbre, { delay: 0.01 });
-      setHeard({ quality, inversion });
+      setHeard(describe(quality, inversion));
       return;
     }
     // nothing to answer before the chord has sounded
     if ((st.phase !== 'listening' && st.phase !== 'answer') || wall() < st.answerFrom) return;
-    navigator.vibrate?.(8);
+    buzz(TAP);
     void submit(q, a);
   }
 
@@ -376,7 +407,7 @@ export function ChordTrainer() {
       st.postReplays++;
       const { events } = chordEvents(q.notes, { play: q.play, dur: q.dur, step: q.rollStep });
       playEvents(events, q.refHz, q.timbre, { delay: 0.1 });
-      setHeard({ quality: q.quality, inversion: q.inversion });
+      setHeard(describe(q.quality, q.inversion));
       return;
     }
     if (st.phase !== 'listening' && st.phase !== 'answer') return; // not heard yet
@@ -403,7 +434,18 @@ export function ChordTrainer() {
     cancelAdvance();
     st.postSpreads++;
     spread(q, 0.08);
-    setHeard({ quality: q.quality, inversion: q.inversion });
+    setHeard(describe(q.quality, q.inversion));
+  }
+
+  function resolveAgain() {
+    const st = r.current;
+    if (!q || st.exam || st.phase !== 'feedback') return;
+    const events = resolveEvents(q, 0);
+    if (!events.length) return;
+    cancelAdvance();
+    st.postResolves++;
+    playEvents(events, q.refHz, q.timbre, { delay: 0.08 });
+    setHeard(`${describeChord(q.quality, q.inversion).name}: ${PULL_NAMES[q.quality]}`);
   }
 
   /** Move on without answering: nothing is recorded for this question. */
@@ -422,6 +464,7 @@ export function ChordTrainer() {
     const last = st.last;
     if (!last || last.voided) return;
     last.voided = true;
+    addStars(-starsOf(last.rec));
     last.trialId.then((id) => voidTrial(id, last.sessionId)).catch((e) => console.error('withdraw not saved', e));
     st.history = st.history.filter((t) => t !== last.rec);
     st.model = new ChordModel(st.history, SELECTION_RECENCY);
@@ -505,7 +548,9 @@ export function ChordTrainer() {
       ) : null}
 
       <div class="stage">
-        {phase === 'loading' || phase === 'ready' ? (
+        {phase === 'loading' ? (
+          <p class="muted">기록 불러오는 중…</p>
+        ) : phase === 'ready' ? (
           <>
             <h2>코드 성질 맞추기</h2>
             <p class="muted small">
@@ -518,12 +563,12 @@ export function ChordTrainer() {
                 '시험이에요. 정답도, 맞았는지도 알려 주지 않고 힌트도 없어요. 문제는 모두 랜덤으로 나와요.'
               ) : (
                 <>
-                  긴가민가하면 찍지 말고 다시 듣거나 힌트를 쓰세요.{(s.autoCompare ?? true) && ' 틀리면 고른 코드와 정답을 이어서 들려줘요.'}
+                  긴가민가하면 찍지 말고 다시 듣거나 힌트를 쓰세요.{(s.autoCompare ?? true) && ' 틀리면 정답과 고른 코드를 이어서 들려줘요.'}
                 </>
               )}
             </p>
-            <button class="primary" disabled={phase === 'loading'} onClick={() => next()}>
-              {phase === 'loading' ? '기록 불러오는 중…' : '첫 문제 듣기'}
+            <button class="primary" onClick={() => next()}>
+              첫 문제 듣기
             </button>
           </>
         ) : (
@@ -543,7 +588,7 @@ export function ChordTrainer() {
                   {!result && (
                     <div class="sub">
                       {compared
-                        ? `고른 ${picked === 'sus' ? `sus(${CHORD_NAMES[compared]})` : CHORD_NAMES[compared]} → 정답 → 펼친 정답 순서로 들려요`
+                        ? `정답 → 고른 ${picked === 'sus' ? `sus(${CHORD_NAMES[compared]})` : CHORD_NAMES[compared]} → 펼친 정답${PULL_NAMES[q!.quality] ? ' → 풀림' : ''} 순서로 들려요`
                         : '아래 버튼을 눌러 비교해 보세요'}
                     </div>
                   )}
@@ -568,6 +613,11 @@ export function ChordTrainer() {
             {phase === 'feedback' ? (
               <>
                 {!exam && <button onClick={spreadAgain}>펼쳐 듣기</button>}
+                {!exam && (
+                  <button onClick={resolveAgain} disabled={!PULL_NAMES[q.quality]}>
+                    풀림 듣기
+                  </button>
+                )}
                 <button class="primary" onClick={() => next()}>
                   다음
                 </button>
@@ -577,7 +627,7 @@ export function ChordTrainer() {
             )}
           </div>
           {phase === 'feedback' ? (
-            <div class="caption">{exam ? '' : heard ? `♪ ${describe(heard.quality, heard.inversion)}` : '버튼을 누르면 같은 근음으로 그 코드가 들려요'}</div>
+            <div class="caption">{exam ? '' : heard ? `♪ ${heard}` : '버튼을 누르면 같은 근음으로 그 코드가 들려요'}</div>
           ) : (
             <div class="controls minor">
               <button class="ghost" onClick={skip}>

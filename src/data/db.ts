@@ -5,12 +5,13 @@ import type { Mode } from '../music/theory';
 import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
 import type { ChordAnswer, ChordPlay, Quality } from '../music/chords';
+import type { Texture } from '../music/unfold';
 
-export const APP_VERSION = '0.13.1';
+export const APP_VERSION = '0.14.0';
 
 /** The degree exercises: a key context, then notes to place in that key. */
 export type DegreeExercise = 'single' | 'dictation';
-export type Exercise = DegreeExercise | 'chord';
+export type Exercise = DegreeExercise | 'chord' | 'progression';
 export type Selection = 'random' | 'biased';
 
 export interface SessionRec {
@@ -87,6 +88,7 @@ export interface TrialRec {
   probes: number; // buttons auditioned after answering
   aided?: number; // times the hint button was used before answering (then it is not a clean hit)
   autoCompared?: boolean; // the app played "your answer, then the right one" after a miss
+  rescue?: boolean; // the held key's context was played again with this question after two misses in a row (since v0.14, session/rescue.ts)
   exam?: boolean; // asked in 시험 모드 (since v0.12): a random question, nothing shown or played after the answer; the unaided measurement, so analyse apart from practice
   melodyKeyRank?: number;
   melodyAttempts?: number;
@@ -149,9 +151,67 @@ export interface ChordTrialRec {
   glitchInfo?: unknown;
 }
 
-export type AnyTrial = TrialRec | ChordTrialRec;
+/**
+ * One answered 화음 진행 question (since v0.14): chords in a held key, each answered by its
+ * function. Told apart by the exercise field, like the chord questions.
+ */
+export interface ProgressionTrialRec {
+  id?: number;
+  sessionId: number;
+  exercise: 'progression';
+  task: 'function'; // which question this is
+  index: number; // within session
+  // ---- question setup (degrees of freedom) ----
+  mode: Mode;
+  pool: number[]; // roots of the chords in play (semitones above do) = the answer buttons
+  contextPlayed: boolean;
+  contextKind?: ContextKind;
+  contextLabel?: string;
+  keyRun: number; // questions asked in this key before this one
+  tonicPc: number; // 0 = C
+  detuneCents: number;
+  tonicHz: number;
+  timbre: TimbreId; // one for the whole key
+  contextTimbre: TimbreId; // the same, except that a pad's context is struck: a pad smears a scale
+  step: number; // seconds from one chord to the next
+  // ---- question ----
+  roots: number[]; // the chords, by their root in semitones above do (music/progression.ts, FUNCTIONS)
+  qualities: Quality[];
+  voiced: number[][]; // sounding notes of each chord, bass first, semitones from the tonic
+  // ---- selection (hidden from the user) ----
+  selection: Selection;
+  blockPos: number;
+  pairPos: number;
+  biasPattern?: string;
+  biasLevel?: 'easy' | 'mid' | 'hard';
+  patterns: string[];
+  // ---- response ----
+  answer: number[]; // roots, one per chord
+  correct: boolean[];
+  allCorrect: boolean;
+  // ---- timing (epoch ms, Date.now()) ----
+  tPresented: number;
+  tAudioStart: number; // first chord of the first presentation
+  tAudioEnd: number;
+  tPlays: number[]; // onset of every playback, the first one included
+  tInputs: number[];
+  tSubmit: number;
+  rtMs: number; // submit - end of the chords (negative if answered while they sounded)
+  sincePrevMs: number | null;
+  replays: number;
+  contextReplays: number;
+  aided?: number; // times the bass-line hint was used before answering (then no chord is a clean hit)
+  autoCompared?: boolean; // the app played the chords as answered, then as they were, after a miss
+  autoUnfolded?: Texture; // the app played them unpacked after a right answer (music/unfold.ts)
+  rescue?: boolean; // the key's context was played again with this question after two misses in a row (session/rescue.ts)
+  exam?: boolean; // asked in 시험 모드: a random question, nothing shown or played after the answer
+}
+
+export type AnyTrial = TrialRec | ChordTrialRec | ProgressionTrialRec;
 export const isChordTrial = (t: AnyTrial): t is ChordTrialRec => t.exercise === 'chord';
-export const isDegreeTrial = (t: AnyTrial): t is TrialRec => t.exercise !== 'chord';
+export const isProgressionTrial = (t: AnyTrial): t is ProgressionTrialRec => t.exercise === 'progression';
+// named one by one: "anything but a chord" would have taken in every exercise added later
+export const isDegreeTrial = (t: AnyTrial): t is TrialRec => t.exercise === 'single' || t.exercise === 'dictation';
 
 /** Listening after the answer, written when the user leaves the question. */
 export interface FollowupRec {
@@ -163,7 +223,9 @@ export interface FollowupRec {
   autoCompared?: boolean; // the app played "your answer, then the right one" after a miss
   postReplays: number;
   postContextReplays: number;
-  postSpreads?: number; // chord questions: times the chord was heard spread out after answering
+  postSpreads?: number; // chord questions: times the chord was heard spread out after answering; progressions: times they were unpacked (풀어 듣기)
+  postBass?: number; // progressions: times the bass line alone was heard after answering
+  postResolves?: number; // chord questions: times the chord was heard letting go (풀림 듣기) after answering
   tLeave: number;
   // the user withdrew this trial ("방금 기록 지우기"): kept in the log and backups,
   // left out of every analysis
@@ -328,7 +390,8 @@ function chronological(trials: AnyTrial[], sessions: SessionRec[]): AnyTrial[] {
   );
 }
 
-async function everyTrial(includeVoided?: boolean): Promise<AnyTrial[]> {
+/** Every trial of every exercise, archived ones included, oldest first. */
+export async function everyTrial(includeVoided?: boolean): Promise<AnyTrial[]> {
   const { trials, followups } = await snapshot();
   if (includeVoided) return trials;
   const voided = new Set(followups.filter((f) => f.voided).map((f) => f.trialId));
@@ -343,6 +406,11 @@ export async function allTrials(opts: { includeVoided?: boolean } = {}): Promise
 /** The same for the chord exercise. */
 export async function allChordTrials(opts: { includeVoided?: boolean } = {}): Promise<ChordTrialRec[]> {
   return (await everyTrial(opts.includeVoided)).filter(isChordTrial);
+}
+
+/** The same for the chord progressions. */
+export async function allProgressionTrials(opts: { includeVoided?: boolean } = {}): Promise<ProgressionTrialRec[]> {
+  return (await everyTrial(opts.includeVoided)).filter(isProgressionTrial);
 }
 
 export async function allFollowups(): Promise<FollowupRec[]> {

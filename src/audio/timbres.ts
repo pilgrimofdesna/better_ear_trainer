@@ -1,11 +1,13 @@
 import { settings } from '../settings';
+import { pianoBuffer } from './piano';
 
 // Synthesized voices. Every voice takes an exact frequency, so any real-valued pitch
 // (continuous tonic detune) sounds identical in quality. No samples are needed.
 
-export type TimbreId = 'glass' | 'epiano' | 'musicbox' | 'harp' | 'pad' | 'flute';
+export type TimbreId = 'piano' | 'glass' | 'epiano' | 'musicbox' | 'harp' | 'pad' | 'flute';
 
 export const TIMBRES: { id: TimbreId; name: string; sustained: boolean }[] = [
+  { id: 'piano', name: '피아노', sustained: false },
   { id: 'glass', name: '글래스 벨', sustained: false },
   { id: 'epiano', name: '로즈 E-피아노', sustained: false },
   { id: 'musicbox', name: '뮤직박스', sustained: false },
@@ -274,7 +276,32 @@ function flute(a: VoiceArgs) {
   }
 }
 
+/** See piano.ts for how the notes are made; here one is played at the exact pitch and damped. */
+function piano(a: VoiceArgs) {
+  const { ctx, out, freq, t, dur, vel } = a;
+  const { buf, f0 } = pianoBuffer(ctx, freq);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const rate = freq / f0;
+  src.playbackRate.value = rate;
+  // a softer touch is darker, not only quieter
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = Math.min(12000, 1200 + 11000 * vel * vel);
+  lp.Q.value = 0.5;
+  const g = ctx.createGain();
+  const level = 0.85 * vel * loudness(freq); // as loud as the other voices, a chord just under the limiter
+  const rel = Math.min(releaseAt(t, dur), t + buf.duration / rate - 0.6);
+  g.gain.setValueAtTime(level, t);
+  g.gain.setValueAtTime(level, rel);
+  g.gain.setTargetAtTime(0, rel, RELEASE);
+  src.connect(lp).connect(g).connect(out);
+  src.start(t);
+  src.stop(rel + 0.55);
+}
+
 export const VOICES: Record<TimbreId, (a: VoiceArgs) => void> = {
+  piano,
   glass,
   epiano,
   musicbox,
@@ -282,3 +309,12 @@ export const VOICES: Record<TimbreId, (a: VoiceArgs) => void> = {
   pad,
   flute,
 };
+
+/**
+ * Compute what a voice plays from before the phrase is given a start time. Rendering inside the
+ * scheduling loop could take longer than the lead, and a note that starts in the past clicks.
+ */
+export function prepareVoice(id: TimbreId, ctx: BaseAudioContext, freq: number) {
+  if (id === 'piano') pianoBuffer(ctx, freq);
+  if (id === 'harp') harpBuffer(ctx, freq);
+}

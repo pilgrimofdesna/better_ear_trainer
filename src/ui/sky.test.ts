@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startSky } from './sky';
+import { skyPose, startSky } from './sky';
+import { addStars, stars } from './stars';
 
+let stop = () => {};
 // Fake browser globals and a 2D context that records where each star is drawn.
 function setup(opts: { w: number; h: number; screenH: number; reduce?: boolean }) {
   const listeners: Record<string, (() => void)[]> = {};
@@ -14,6 +16,14 @@ function setup(opts: { w: number; h: number; screenH: number; reduce?: boolean }
     stroke() {},
     moveTo() {},
     lineTo() {},
+    save() {},
+    restore() {},
+    translate() {},
+    scale() {},
+    rotate() {},
+    drawImage: vi.fn(),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    globalAlpha: 1,
     arc(x: number, y: number, r: number) { arcs.push(`${x.toFixed(3)},${y.toFixed(3)},${r.toFixed(3)}`); },
     createLinearGradient: () => ({ addColorStop() {} }),
     fillStyle: '',
@@ -28,11 +38,15 @@ function setup(opts: { w: number; h: number; screenH: number; reduce?: boolean }
   vi.stubGlobal('matchMedia', () => ({ matches: !!opts.reduce }));
   vi.stubGlobal('addEventListener', (type: string, fn: () => void) => (listeners[type] ??= []).push(fn));
   vi.stubGlobal('requestAnimationFrame', (fn: (t: number) => void) => { frame = fn; return 1; });
-  vi.stubGlobal('document', { hidden: false });
-  startSky(canvas as unknown as HTMLCanvasElement);
+  // the layer the galaxy of earlier nights is painted on
+  const painted: number[] = [];
+  const layer = { setTransform() {}, beginPath() {}, fill() {}, fillStyle: '', arc: (x: number) => painted.push(x) };
+  vi.stubGlobal('document', { hidden: false, querySelector: () => null, createElement: () => ({ width: 0, height: 0, getContext: () => layer }) });
+  stop = startSky(canvas as unknown as HTMLCanvasElement);
   return {
     canvas,
     ctx,
+    painted,
     /** Star positions drawn since the last call. */
     takeArcs: () => arcs.splice(0),
     resize(w: number, h: number) {
@@ -46,7 +60,10 @@ function setup(opts: { w: number; h: number; screenH: number; reduce?: boolean }
 }
 
 afterEach(() => {
+  stop();
   vi.unstubAllGlobals();
+  stars.value = null;
+  skyPose('home');
 });
 
 describe('sky', () => {
@@ -98,5 +115,41 @@ describe('sky', () => {
     expect(s.takeArcs().length).toBe(0); // nothing to redo
     s.resize(700, 384);
     expect(s.takeArcs().length).toBeGreaterThan(20);
+  });
+});
+
+describe('the galaxy in the sky', () => {
+  it('paints the stars of earlier nights once, and draws tonight\'s one by one', () => {
+    const s = setup({ w: 360, h: 740, screenH: 780 });
+    const field = s.takeArcs().length;
+    stars.value = { all: 500, tonight: 3, night: 1 };
+    expect(s.painted).toHaveLength(497);
+    s.tick(performance.now() + 5000);
+    expect(s.ctx.drawImage).toHaveBeenCalledTimes(1);
+    // the glow of the whole, and the three stars of tonight
+    expect(s.takeArcs().length).toBe(field + 1 + 3);
+    addStars(1);
+    expect(s.painted).toHaveLength(497); // nothing painted again
+    s.tick(performance.now() + 10_000);
+    expect(s.takeArcs().length).toBe(field + 1 + 4);
+  });
+
+  it('shows nothing before the log is read, and steps aside on pages to read', () => {
+    const s = setup({ w: 360, h: 740, screenH: 780 });
+    s.tick(performance.now() + 1000);
+    expect(s.ctx.drawImage).not.toHaveBeenCalled();
+    stars.value = { all: 500, tonight: 0, night: 1 };
+    skyPose('away');
+    for (let i = 1; i <= 40; i++) s.tick(performance.now() + 1000 + i * 100);
+    s.ctx.drawImage.mockClear();
+    s.tick(performance.now() + 6000);
+    expect(s.ctx.drawImage).not.toHaveBeenCalled();
+  });
+
+  it('is there with reduced motion too, without a loop', () => {
+    const s = setup({ w: 360, h: 740, screenH: 780, reduce: true });
+    stars.value = { all: 40, tonight: 0, night: 1 };
+    expect(s.ctx.drawImage).toHaveBeenCalledTimes(1);
+    expect(s.hasLoop()).toBe(false);
   });
 });

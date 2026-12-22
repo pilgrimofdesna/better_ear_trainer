@@ -1,11 +1,13 @@
 import type { ComponentChildren } from 'preact';
+import { useEffect } from 'preact/hooks';
 import { go } from './App';
 import { settings, patch, type ExerciseSettings } from '../settings';
 import type { DegreePreset, Mode } from '../music/theory';
 import { CHORD_NAMES } from '../music/chords';
 import type { Exercise } from '../data/db';
 import { audio } from '../audio/engine';
-import { CHORD_CHIPS, PLAY_NAMES, chordChipOn, chordSummary, dictationSummary, singleSummary, toggleChordChip } from './homeSummary';
+import { CHORD_CHIPS, PLAY_NAMES, SOUND_NAMES, chordChipOn, chordSummary, dictationSummary, progressionSummary, setName, singleSummary, toggleChordChip } from './homeSummary';
+import { freshNight, stars } from './stars';
 import './home.css';
 
 const PRESETS: { id: DegreePreset; name: string }[] = [
@@ -65,6 +67,14 @@ function AnswerOptions({ which }: { which: 'single' | 'dictation' }) {
             {SHIFTS.map(([id, name]) => (
               <button class={`chip ${kb.shift === id ? 'on' : ''}`} onClick={() => patch((s) => (s.keyboard.shift = id))}>
                 {name}
+              </button>
+            ))}
+          </div>
+          <div class="row">
+            <span class="muted small">소리</span>
+            {([false, true] as const).map((on) => (
+              <button class={`chip ${!!kb.piano === on ? 'on' : ''}`} onClick={() => patch((s) => (s.keyboard.piano = on))}>
+                {on ? '피아노' : '음색 섞기'}
               </button>
             ))}
           </div>
@@ -176,6 +186,58 @@ function ChordOptions() {
   );
 }
 
+const SETS = ['three', 'four', 'six'] as const;
+const SOUNDS = ['mix', 'piano', 'pad'] as const;
+
+function ProgressionOptions() {
+  const p = settings.value.progression;
+  const toggleMode = (m: Mode) =>
+    patch((s) => {
+      const cur = s.progression.modes;
+      const next = cur.includes(m) ? cur.filter((x) => x !== m) : [...cur, m];
+      s.progression.modes = next.length ? next : [m];
+    });
+  return (
+    <>
+      <div class="row">
+        {SETS.map((id) => (
+          <button class={`chip num ${p.set === id ? 'on' : ''}`} onClick={() => patch((s) => (s.progression.set = id))}>
+            {setName(id, p.modes)}
+          </button>
+        ))}
+      </div>
+      <div class="row">
+        {MODES.map((m) => (
+          <button class={`chip ${p.modes.includes(m.id) ? 'on' : ''}`} onClick={() => toggleMode(m.id)}>
+            {m.name}
+          </button>
+        ))}
+      </div>
+      <div class="row">
+        <span class="muted small">화음 개수</span>
+        {[1, 2, 3, 4].map((n) => (
+          <button class={`chip ${p.length === n ? 'on' : ''}`} onClick={() => patch((s) => (s.progression.length = n))}>
+            {n}
+          </button>
+        ))}
+      </div>
+      <div class="row">
+        <span class="muted small">소리</span>
+        {SOUNDS.map((id) => (
+          <button class={`chip ${p.sound === id ? 'on' : ''}`} onClick={() => patch((s) => (s.progression.sound = id))}>
+            {SOUND_NAMES[id]}
+          </button>
+        ))}
+      </div>
+      <div class="row">
+        <button class={`chip ${p.unfold ? 'on' : ''}`} onClick={() => patch((s) => (s.progression.unfold = !s.progression.unfold))}>
+          맞히면 풀어서 들려주기
+        </button>
+      </div>
+    </>
+  );
+}
+
 /**
  * One exercise on Home: the title with 시작 beside it, then one line that says the options
  * in play. That line is a button; it opens the option chips under it, in one card at a time.
@@ -240,6 +302,19 @@ function ModeSwitch() {
   );
 }
 
+/** What the galaxy behind the page is made of (ui/galaxy.ts); before the first star, what the app is for. */
+function Subtitle() {
+  const n = stars.value;
+  useEffect(freshNight, []);
+  if (!n?.all) return <div class="sub">기능 청음 · 조성 안에서 음의 자리를 듣기</div>;
+  return (
+    <div class="sub">
+      맞힌 음마다 별 하나 · <b>{n.all.toLocaleString('ko-KR')}개</b>
+      {n.tonight > 0 && <span class="tonight"> 오늘 밤 +{n.tonight.toLocaleString('ko-KR')}</span>}
+    </div>
+  );
+}
+
 export function Home() {
   const s = settings.value;
   return (
@@ -248,7 +323,7 @@ export function Home() {
         <span class="star">✦</span>
         <div>
           <h1>Stellar Ear</h1>
-          <div class="sub">기능 청음 · 조성 안에서 음의 자리를 듣기</div>
+          <Subtitle />
         </div>
       </div>
 
@@ -262,6 +337,9 @@ export function Home() {
       </Launcher>
       <Launcher which="chord" title="코드 성질 맞추기" summary={chordSummary(s)}>
         <ChordOptions />
+      </Launcher>
+      <Launcher which="progression" title="화음 진행 듣기" summary={progressionSummary(s)}>
+        <ProgressionOptions />
       </Launcher>
 
       <div class="row">

@@ -4,6 +4,7 @@
 // as a hint are never scored.
 import type { Selection, TrialRec } from '../data/db';
 import { type Mode, pc } from '../music/theory';
+import { slipped } from '../session/rescue';
 import { WeaknessModel, noteLatencies, patternNotes, scored, trialOk, trialPatterns, units } from './model';
 
 export interface Rate {
@@ -120,12 +121,67 @@ function add(r: Rate, hits: boolean[]) {
   }
 }
 
-export interface SessionPoint {
-  sessionId: number;
+/**
+ * The night a moment belongs to, as a number that grows by one a day. Nights run from noon to
+ * noon, as astronomers count them: practice here often goes on past midnight, and one sitting
+ * should not fall into two days.
+ */
+export function nightOf(ms: number): number {
+  const d = new Date(ms - 12 * 3_600_000);
+  return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000);
+}
+
+export interface TrendPoint {
+  id: number; // the night, or the chunk
   start: number;
   random: Rate;
   weakRandom: Rate;
   weakBiased: Rate;
+}
+
+/** Random-question accuracy per night, oldest first: the trend of the chord exercises. */
+export function nightPoints<T extends { tPresented: number; selection: Selection }>(trials: T[], hits: (t: T) => boolean[]): TrendPoint[] {
+  const by = new Map<number, TrendPoint>();
+  for (const t of trials) {
+    if (t.selection !== 'random') continue;
+    const id = nightOf(t.tPresented);
+    if (!by.has(id)) by.set(id, { id, start: t.tPresented, random: rate(), weakRandom: rate(), weakBiased: rate() });
+    add(by.get(id)!.random, hits(t));
+  }
+  return [...by.values()].sort((a, b) => a.start - b.start);
+}
+
+export interface KeyHold {
+  since: Rate[]; // random questions by how many came after the context: none, 1-3, 4-7, 8 or more
+  after: { hits: Rate; misses: Rate }; // after two right, or two wrong, answers in a row in the same key
+}
+
+/**
+ * How well a key holds while its context is not repeated (맥락 주기, keyboard runs).
+ *
+ * Why it exists: in the log of December 2026 single notes without a drone went from 86% right after
+ * the context to 12% eight questions later, and to 16% after two misses in a row (61% after two
+ * hits). A miss in a held key is then often not a degree misheard but a do that has slipped,
+ * and practising on without the key teaches little. The page shows it, and `settings.rescue` acts
+ * on it. Trials must be oldest first.
+ */
+export function keyHold(trials: TrialRec[]): { none: KeyHold; drone: KeyHold } {
+  const empty = (): KeyHold => ({ since: [rate(), rate(), rate(), rate()], after: { hits: rate(), misses: rate() } });
+  const out = { none: empty(), drone: empty() };
+  let since = 0;
+  let run: boolean[] = []; // the last two answers given in this key since its context: missed or not
+  trials.forEach((t, i) => {
+    if (t.contextPlayed || t.contextReplays > 0 || trials[i - 1]?.sessionId !== t.sessionId) {
+      since = 0;
+      run = [];
+    }
+    const h = out[t.drone ? 'drone' : 'none'];
+    if (t.selection === 'random') add(h.since[since === 0 ? 0 : since <= 3 ? 1 : since <= 7 ? 2 : 3], units(t));
+    if (run.length > 1 && run[0] === run[1]) add(run[0] ? h.after.misses : h.after.hits, units(t));
+    run = [slipped(units(t)), ...run].slice(0, 2);
+    since++;
+  });
+  return out;
 }
 
 // Inverse normal CDF (Acklam) for d′.
@@ -189,12 +245,13 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
   });
   const weak = model.weakest('', 3, 6);
 
-  // ---- trend, per session and per chunk of 20 questions ----
+  // ---- trend, per night and per chunk of 20 questions ----
+  // (it was per session: with many sessions of a few questions each that was mostly noise)
   const trend = (groupOf: (t: TrialRec, i: number) => number) => {
-    const groups = new Map<number, SessionPoint>();
+    const groups = new Map<number, TrendPoint>();
     all.forEach((t, i) => {
       const g = groupOf(t, i);
-      if (!groups.has(g)) groups.set(g, { sessionId: g, start: t.tPresented, random: rate(), weakRandom: rate(), weakBiased: rate() });
+      if (!groups.has(g)) groups.set(g, { id: g, start: t.tPresented, random: rate(), weakRandom: rate(), weakBiased: rate() });
       if (!use(i)) return;
       const p = groups.get(g)!;
       if (t.selection === 'random') add(p.random, units(t));
@@ -202,7 +259,7 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     });
     return [...groups.values()].sort((a, b) => a.start - b.start);
   };
-  const sessions = trend((t) => t.sessionId);
+  const nights = trend((t) => nightOf(t.tPresented));
   const chunks = trend((_, i) => Math.floor(i / 20));
 
   // ---- overall ----
@@ -363,7 +420,7 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
 
   return {
     count: all.length,
-    sessions,
+    nights,
     chunks,
     overall,
     degrees,
