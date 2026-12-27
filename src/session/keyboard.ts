@@ -15,8 +15,12 @@
 //   question did;
 // - every white and black key answers, in or out of the scale, as on a piano (so a trial's
 //   choiceSet is all twelve);
-// - pressing a key sounds it, as on a piano. Hearing an answer allows correcting it by ear,
-//   so the first press counts and there is no undo. An exam stays silent and keeps undo.
+// - a single note's key sounds when pressed, as on a piano, and that press is the answer;
+// - while a melody is being answered the keys are silent (since v0.16, the user's wish). Up to
+//   v0.15 they sounded: the notes pressed covered the melody still held in memory, and a wrong
+//   one could be heard before the next was chosen. Silent keys give nothing away, so the last
+//   one can be taken back, and it stays marked, without a name, until the next. After the
+//   answer every key sounds. An exam is silent throughout.
 //
 // Keyboard trials carry `keyboard: true` and have their own weakness model and statistics:
 // a note that is right on the pad and wrong here is a problem of finding the key, not of hearing.

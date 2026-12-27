@@ -1,24 +1,24 @@
 import { useEffect, useRef } from 'preact/hooks';
-import { type Mode, SCALES, labelFor } from '../music/theory';
+import { type Mode, labelFor } from '../music/theory';
 import { settings } from '../settings';
 
 const OCTAVE_NAMES: Record<number, string> = { [-1]: '▾ 낮은 옥타브', 0: '가운데 (첫 음은 보통 여기)', 1: '높은 옥타브 ▴' };
 
 /**
- * Two-row layout that follows the current mode: the mode's seven scale tones on the bottom
- * row, every other tone on the top row between the scale tone below it and the next one.
- * Each button spans two columns, so a top-row button sits halfway between its neighbours.
+ * Where the buttons stand: up to seven side by side; more than that, all twelve tones in two rows
+ * of six, every one a semitone from the next, as in the mastery map of the statistics. A tone that
+ * is not in play leaves its place empty, so the others stay where they are. (A chosen set of exactly
+ * eight still changes to one row when a drone takes do out of it, as it did before.)
+ *
+ * Up to v0.15 the scale tones stood in one row and the others above the gaps between them, which
+ * is the picture of a piano in C. The piano keyboard (session/keyboard.ts) asks for the same
+ * degrees in every key, where they lie elsewhere, so that picture taught a wrong place for them
+ * (3 is a white key in C and a black one in D). For the same reason no button is darker than
+ * another here.
  */
-export function keyLayout(mode: Mode): Record<number, { col: number; acc: boolean }> {
-  const scale = SCALES[mode];
-  const out: Record<number, { col: number; acc: boolean }> = {};
-  scale.forEach((p, i) => (out[p] = { col: 2 * i + 1, acc: false }));
-  for (let p = 0; p < 12; p++) {
-    if (scale.includes(p)) continue;
-    const below = scale.filter((s) => s < p).length - 1; // index of the scale tone under it
-    out[p] = { col: 2 * below + 2, acc: true };
-  }
-  return out;
+export function padSlots(choices: readonly number[]): { cols: number; slots: (number | null)[] } {
+  if (choices.length <= 7) return { cols: choices.length, slots: [...choices] };
+  return { cols: 6, slots: Array.from({ length: 12 }, (_, p) => (choices.includes(p) ? p : null)) };
 }
 
 export interface PadMark {
@@ -54,13 +54,11 @@ export function DegreePad({
   }, [resetKey, !!octaves]);
   const big = settings.value.label ?? 'degree';
   const small = settings.value.smallLabel ?? 'movable0';
-  const layout = keyLayout(mode);
   const dim = { opacity: disabled ? '0.45' : '1', transition: 'opacity 0.15s' };
-  const button = (p: number, style?: Record<string, string>, oct = 0) => (
+  const button = (p: number, oct: number) => (
     <button
       key={p}
-      class={`deg ${layout[p].acc ? 'acc' : ''} ${marks[p] ?? ''} ${lit?.pc === p && (!octaves || lit.oct === oct) ? 'lit' : ''}`}
-      style={style}
+      class={`deg ${marks[p] ?? ''} ${lit?.pc === p && (!octaves || lit.oct === oct) ? 'lit' : ''}`}
       aria-disabled={disabled}
       aria-label={labelFor(big, p, mode, tonicPc)}
       // one block: fire on touch-down for accurate response times. Scrolling blocks: on
@@ -79,22 +77,12 @@ export function DegreePad({
       {small !== 'none' && small !== big && <span class="sol">{labelFor(small, p, mode, tonicPc)}</span>}
     </button>
   );
-  const hasAcc = choices.some((p) => layout[p].acc);
-  const block = (oct: number) => {
-    if (choices.length <= 7 || !hasAcc) {
-      return (
-        <div class="pad flat" style={{ '--n': String(Math.min(choices.length, 7)) }}>
-          {choices.map((p) => button(p, undefined, oct))}
-        </div>
-      );
-    }
-    const cols = Math.max(14, ...choices.map((p) => layout[p].col + 1));
-    return (
-      <div class="pad keys" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
-        {choices.map((p) => button(p, { gridColumn: `${layout[p].col} / span 2`, gridRow: layout[p].acc ? '1' : '2' }, oct))}
-      </div>
-    );
-  };
+  const { cols, slots } = padSlots(choices);
+  const block = (oct: number, style: Record<string, string> = {}) => (
+    <div class="pad flat" style={{ '--n': String(cols), ...style }}>
+      {slots.map((p, i) => (p === null ? <div key={`off${i}`} class="deg off" aria-hidden="true" /> : button(p, oct)))}
+    </div>
+  );
   if (octaves) {
     return (
       <div class="octaves" ref={scroller} style={dim}>
@@ -107,20 +95,5 @@ export function DegreePad({
       </div>
     );
   }
-  if (choices.length <= 7 || !hasAcc) {
-    return (
-      <div class="pad flat" style={{ '--n': String(Math.min(choices.length, 7)), ...dim }}>
-        {choices.map((p) => button(p))}
-      </div>
-    );
-  }
-  // minor's ♯7 sits past the last scale tone, so the grid may need one extra column
-  const cols = Math.max(14, ...choices.map((p) => layout[p].col + 1));
-  return (
-    <div class="pad keys" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)`, ...dim }}>
-      {choices.map((p) =>
-        button(p, { gridColumn: `${layout[p].col} / span 2`, gridRow: layout[p].acc ? '1' : '2' }),
-      )}
-    </div>
-  );
+  return block(0, dim);
 }

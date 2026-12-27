@@ -692,7 +692,7 @@ export function ProgressionTrainer() {
 }
 
 /**
- * One column per scale degree, as on the degree pad: a chord keeps its place whatever set is in
+ * One column per scale degree: a chord keeps its place whatever set is in
  * play, and one that is not leaves an empty slot. The button of the chord sounding lights up.
  */
 function NumeralPad({ q, onPick, disabled, score, light }: { q: ProgressionQuestion; onPick: (root: number) => void; disabled: boolean; score: Score | null; light: ReadonlySignal<Light> }) {
