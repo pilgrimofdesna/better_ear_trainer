@@ -4,10 +4,10 @@ import Dexie, { type Table } from 'dexie';
 import type { Mode } from '../music/theory';
 import type { TimbreId } from '../audio/timbres';
 import type { ContextKind } from '../music/context';
-import type { ChordAnswer, ChordPlay, Quality } from '../music/chords';
+import type { ChordAnswer, ChordPlay, ChordReply, Quality } from '../music/chords';
 import type { Texture } from '../music/unfold';
 
-export const APP_VERSION = '0.16.0';
+export const APP_VERSION = '0.17.0';
 
 /** The degree exercises: a key context, then notes to place in that key. */
 export type DegreeExercise = 'single' | 'dictation';
@@ -33,7 +33,7 @@ export interface TrialRec {
   index: number; // within session
   // ---- question setup (degrees of freedom) ----
   mode: Mode;
-  choiceSet: number[]; // answer buttons offered (pitch classes)
+  choiceSet: number[]; // answer buttons offered (pitch classes): all twelve on the keyboard, and since v0.17 on the pad
   degreePool: number[]; // pitch classes the question could use
   contextPlayed: boolean;
   contextKind?: ContextKind;
@@ -55,7 +55,7 @@ export interface TrialRec {
   keyboard?: boolean; // answered on the piano keyboard (since v0.13, session/keyboard.ts); analyse apart from the degree pad
   keyRun?: number; // keyboard: questions asked in this key before this one (the key changes every 10)
   octaveMode?: boolean; // the octave was asked too (dictation: each move up or down with equal chance)
-  // Octave mode: answers as semitones, first note's octave = 0..11 (null = not asked). Always there for
+  // Octave mode: answers as semitones, first note's octave = 0..11 (null = not asked, or 모르겠음). Always there for
   // keyboard trials, where they are not aligned to the first answer: 0 is the do at or under the first
   // target note, so add 12 * floor(target[0] / 12) to get semitones from the tonic.
   answerSemis?: (number | null)[];
@@ -71,7 +71,7 @@ export interface TrialRec {
   biasLevel?: 'easy' | 'mid' | 'hard'; // conditions chosen for a weak-spot question
   patterns: string[]; // pattern keys this trial exercises
   // ---- response ----
-  answer: number[]; // pitch classes, one per target note
+  answer: number[]; // pitch classes, one per target note; -1 = not asked, -2 = 모르겠음 (UNSURE, since v0.17, session/heard.ts)
   correct: boolean[];
   allCorrect: boolean;
   // ---- timing (epoch ms, Date.now()) ----
@@ -94,6 +94,8 @@ export interface TrialRec {
   melodyAttempts?: number;
   glitch?: boolean; // the user reported distorted or crackling sound while this question played (button removed in v0.13)
   glitchInfo?: unknown; // audio path and what was playing when reported
+  // Not in the stored record: the last report in its followups (FollowupRec.felt), filled in when the log is read.
+  felt?: number;
 }
 
 /**
@@ -133,7 +135,7 @@ export interface ChordTrialRec {
   patterns: string[];
   // ---- response ----
   answerKey: ChordAnswer; // the right button
-  answer: ChordAnswer;
+  answer: ChordReply; // 'unsure' = 모르겠음 (since v0.17)
   correct: boolean;
   // ---- timing (epoch ms, Date.now()) ----
   tPresented: number;
@@ -186,7 +188,7 @@ export interface ProgressionTrialRec {
   biasLevel?: 'easy' | 'mid' | 'hard';
   patterns: string[];
   // ---- response ----
-  answer: number[]; // roots, one per chord
+  answer: number[]; // roots, one per chord; -2 = 모르겠음 (UNSURE, since v0.17)
   correct: boolean[];
   allCorrect: boolean;
   // ---- timing (epoch ms, Date.now()) ----
@@ -226,6 +228,10 @@ export interface FollowupRec {
   postSpreads?: number; // chord questions: times the chord was heard spread out after answering; progressions: times they were unpacked (풀어 듣기)
   postBass?: number; // progressions: times the bass line alone was heard after answering
   postResolves?: number; // chord questions: times the chord was heard letting go (풀림 듣기) after answering
+  // Single notes, since v0.17: what the note was heard as, told after the answer (다르게 들렸어요, 확신이
+  // 없었어요; session/heard.ts). A pitch class above do, UNSURE (-2), or null for a report taken back.
+  // The last row of a trial that has it counts.
+  felt?: number | null;
   tLeave: number;
   // the user withdrew this trial ("방금 기록 지우기"): kept in the log and backups,
   // left out of every analysis
@@ -390,12 +396,20 @@ function chronological(trials: AnyTrial[], sessions: SessionRec[]): AnyTrial[] {
   );
 }
 
-/** Every trial of every exercise, archived ones included, oldest first. */
+/** Every trial of every exercise, archived ones included, oldest first, each with what was reported about it afterwards. */
 export async function everyTrial(includeVoided?: boolean): Promise<AnyTrial[]> {
   const { trials, followups } = await snapshot();
-  if (includeVoided) return trials;
+  const felt = new Map<number, { at: number; tone: number | null }>();
+  for (const f of followups) {
+    if (f.felt !== undefined && f.tLeave >= (felt.get(f.trialId)?.at ?? 0)) felt.set(f.trialId, { at: f.tLeave, tone: f.felt });
+  }
+  const told = trials.map((t) => {
+    const tone = felt.get(t.id!)?.tone;
+    return typeof tone === 'number' && isDegreeTrial(t) ? { ...t, felt: tone } : t;
+  });
+  if (includeVoided) return told;
   const voided = new Set(followups.filter((f) => f.voided).map((f) => f.trialId));
-  return trials.filter((t) => !voided.has(t.id!));
+  return told.filter((t) => !voided.has(t.id!));
 }
 
 /** Every degree-exercise trial the user has not withdrawn, archived ones included, oldest first. */

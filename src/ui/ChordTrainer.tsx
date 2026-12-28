@@ -15,6 +15,7 @@ import { addFollowup, addTrial, allChordTrials, db, endSession, startSession, vo
 import { freqOf } from '../music/theory';
 import {
   type ChordAnswer,
+  type ChordReply,
   type Quality,
   CHORD_NAMES,
   PULL_NAMES,
@@ -61,7 +62,7 @@ const describe = (quality: Quality, inversion: number) => {
 export function ChordTrainer() {
   const [phase, setPhaseState] = useState<Phase>('loading');
   const [q, setQ] = useState<ChordQuestion | null>(null);
-  const [picked, setPicked] = useState<ChordAnswer | null>(null);
+  const [picked, setPicked] = useState<ChordReply | null>(null);
   const [result, setResult] = useState<boolean | null>(null);
   const [compared, setCompared] = useState<Quality | null>(null); // the chord played as "what you chose"
   const [hinted, setHinted] = useState(false);
@@ -267,13 +268,14 @@ export function ChordTrainer() {
     ];
   }
 
-  async function submit(question: ChordQuestion, answer: ChordAnswer) {
+  async function submit(question: ChordQuestion, answer: ChordReply) {
     const st = r.current;
     if (!st.asking) return;
     st.asking = false;
     const tSubmit = wall();
     const correct = answer === question.answerKey;
-    const cmp = !st.exam && !correct && (settings.value.autoCompare ?? true);
+    const unsure = answer === 'unsure'; // 모르겠음 (session/heard.ts): no chord of theirs to set beside the right one
+    const cmp = !st.exam && !correct && !unsure && (settings.value.autoCompare ?? true);
     const sessionId = (await st.sessionId)!;
     const rec: ChordTrialRec = {
       sessionId,
@@ -328,7 +330,7 @@ export function ChordTrainer() {
     st.index++;
     const clean = correct && !st.aided;
     // what the pick sounds like on this root: a merged sus plays the sus nearer to the real chord
-    const chosen = soundOf(answer, question.quality, question.qualityPool);
+    const chosen = unsure ? question.quality : soundOf(answer, question.quality, question.qualityPool);
     setPicked(answer);
     setTally((t) => ({ n: t.n + 1, ok: t.ok + (clean ? 1 : 0), streak: clean ? t.streak + 1 : 0 }));
     setPhase('feedback');
@@ -343,7 +345,7 @@ export function ChordTrainer() {
     setResult(correct);
     setCompared(cmp ? chosen : null);
     setHinted(st.aided > 0);
-    if (!correct) buzz(MISS);
+    if (!correct && !unsure) buzz(MISS);
 
     if (correct) {
       // the chord once more, rolled quickly upward, then on to the next
@@ -353,7 +355,7 @@ export function ChordTrainer() {
       if (settings.value.autoNext) advanceLater((res.end - audio().currentTime) * 1000 + ADVANCE_PAUSE_MS);
       return;
     }
-    // wrong: the real chord, the one that was chosen, then the real one rolled, all on the same
+    // wrong: the real chord, the one that was chosen (if any), then the real one rolled, all on the same
     // root so only the quality differs. The real one comes first since v0.14: half of the misses
     // were left behind within 1.5 s, before or just as it sounded. A chord that pulls somewhere
     // is heard letting go at the end.
@@ -392,8 +394,14 @@ export function ChordTrainer() {
       setHeard(describe(quality, inversion));
       return;
     }
+    enter(a);
+  }
+
+  /** The answer: a chord, or 모르겠음. */
+  function enter(a: ChordReply) {
+    const st = r.current;
     // nothing to answer before the chord has sounded
-    if ((st.phase !== 'listening' && st.phase !== 'answer') || wall() < st.answerFrom) return;
+    if (!q || (st.phase !== 'listening' && st.phase !== 'answer') || wall() < st.answerFrom) return;
     buzz(TAP);
     void submit(q, a);
   }
@@ -486,7 +494,7 @@ export function ChordTrainer() {
   const split = q?.splitSus ?? settings.value.chord.splitSus;
   const slots = answerButtons(QUALITIES, split);
 
-  // PC keyboard: 1–5 (1–6 with sus4 and sus2 apart) = the buttons from the left,
+  // PC keyboard: 1–5 (1–6 with sus4 and sus2 apart) = the buttons from the left, 0 = 모르겠음,
   // Space = replay, H = hint, Enter = next / start
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e: KeyboardEvent) => {
@@ -494,7 +502,8 @@ export function ChordTrainer() {
     if (digit) {
       const a = slots[+digit[1] - 1];
       if (a) pick(a);
-    } else if (e.code === 'Space') replay();
+    } else if (e.code === 'Digit0') enter('unsure');
+    else if (e.code === 'Space') replay();
     else if (e.code === 'KeyH') hint();
     else if (e.code === 'Enter') {
       if (r.current.phase === 'ready' || r.current.phase === 'feedback') next();
@@ -521,6 +530,7 @@ export function ChordTrainer() {
   const susInPlay = qualitiesOf('sus', s.chord.qualities).length === 2;
   const exam = r.current.exam;
   const recorded = exam && phase === 'feedback'; // answered in an exam: nothing to show but the answer given
+  const unsure = picked === 'unsure';
 
   return (
     <div class="page">
@@ -562,10 +572,10 @@ export function ChordTrainer() {
               {susInPlay && (s.chord.splitSus ? ' sus4와 sus2는 따로 답해요.' : ' sus4와 sus2는 둘 다 sus로 답해요.')}
               <br />
               {exam ? (
-                '시험이에요. 정답도, 맞았는지도 알려 주지 않고 힌트도 없어요. 문제는 모두 랜덤으로 나와요.'
+                '시험이에요. 정답도, 맞았는지도 알려 주지 않고 힌트도 없어요. 문제는 모두 랜덤으로 나와요. 확신이 없으면 찍지 말고 모르겠음을 누르세요.'
               ) : (
                 <>
-                  긴가민가하면 찍지 말고 다시 듣거나 힌트를 쓰세요.{(s.autoCompare ?? true) && ' 틀리면 정답과 고른 코드를 이어서 들려줘요.'}
+                  확신이 없으면 찍지 말고 힌트나 모르겠음을 쓰세요.{(s.autoCompare ?? true) && ' 틀리면 정답과 고른 코드를 이어서 들려줘요.'}
                 </>
               )}
             </p>
@@ -575,11 +585,11 @@ export function ChordTrainer() {
           </>
         ) : (
           <>
-            <div class={`orb ${hearing ? 'listening' : ''} ${done ? (result ? 'good' : 'bad') : ''}`}>{recorded ? '·' : done ? real!.name : hearing ? '♪' : '?'}</div>
+            <div class={`orb ${hearing ? 'listening' : ''} ${done ? (result ? 'good' : unsure ? 'unsure' : 'bad') : ''}`}>{recorded ? '·' : done ? real!.name : hearing ? '♪' : '?'}</div>
             {/* three fixed lines, so the orb stays put between listening and feedback */}
             <div class="feedback lines">
               {recorded ? (
-                <div>{picked ? `내 답 ${CHORD_NAMES[picked]} · 기록했어요` : '기록했어요'}</div>
+                <div>{picked === 'unsure' ? '모르겠음으로 기록했어요' : picked ? `내 답 ${CHORD_NAMES[picked]} · 기록했어요` : '기록했어요'}</div>
               ) : done ? (
                 <>
                   <div class={result ? '' : 'answer'}>
@@ -591,7 +601,9 @@ export function ChordTrainer() {
                     <div class="sub">
                       {compared
                         ? `정답 → 고른 ${picked === 'sus' ? `sus(${CHORD_NAMES[compared]})` : CHORD_NAMES[compared]} → 펼친 정답${PULL_NAMES[q!.quality] ? ' → 풀림' : ''} 순서로 들려요`
-                        : '아래 버튼을 눌러 비교해 보세요'}
+                        : unsure
+                          ? `펼친 정답${PULL_NAMES[q!.quality] ? ' → 풀림' : ''} 순서로 들려요`
+                          : '아래 버튼을 눌러 비교해 보세요'}
                     </div>
                   )}
                 </>
@@ -634,6 +646,9 @@ export function ChordTrainer() {
             <div class="controls minor">
               <button class="ghost" onClick={skip}>
                 건너뛰기
+              </button>
+              <button class="reply" onClick={() => enter('unsure')} disabled={phase === 'cue'}>
+                모르겠음
               </button>
             </div>
           )}

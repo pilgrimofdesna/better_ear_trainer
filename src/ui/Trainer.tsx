@@ -8,7 +8,8 @@ import { addStars, starsOf } from './stars';
 import { rememberExercise, settings } from '../settings';
 import { audio, audioDiag, playEvents, readyPiano, setDrone, stopAll, wallClock, setVolume } from '../audio/engine';
 import { buildQuestion, noPresentation, notePlayback, opensKey, type Question } from '../session/question';
-import { EXAM_ADVANCE_MS, examSlot } from '../session/exam';
+import { EXAM_ADVANCE_MS, EXAM_TELL_MS, examSlot } from '../session/exam';
+import { UNSURE, heardAs } from '../session/heard';
 import { KEYBOARD_KEYS, KEY_RUN, keyOf, semiOf } from '../session/keyboard';
 import { SLIPS, countSlips } from '../session/rescue';
 import { BlockSchedule, RetryQueue, SELECTION_RECENCY, WeaknessModel, withHints } from '../adaptive/model';
@@ -23,18 +24,20 @@ type Phase = 'loading' | 'ready' | 'context' | 'listening' | 'answer' | 'feedbac
 // same epoch clock as the session records; the performance clock stops while the phone sleeps
 const wall = () => Date.now();
 
-/** A melody line as the question plays it: spaced notes, and a soft tonic between them if asked. */
-function lineEvents(q: Question, semis: number[], from = 0): { events: NoteEvent[]; length: number } {
-  const events: NoteEvent[] = semis.map((semi, i) => ({
-    semi,
-    t: from + i * q.noteIoi,
-    dur: i === semis.length - 1 ? q.noteDur * 1.6 : q.noteDur * 0.92,
-    vel: 0.72,
-  }));
+/** From telling how a note was heard to the next question, when that follows by itself. */
+const TOLD_ADVANCE_MS = 900;
+
+/** A melody line as the question plays it: spaced notes, and a soft tonic between them if asked. Null is a rest. */
+function lineEvents(q: Question, semis: (number | null)[], from = 0): { events: NoteEvent[]; length: number } {
+  const events: NoteEvent[] = semis.flatMap((semi, i) =>
+    semi === null ? [] : [{ semi, t: from + i * q.noteIoi, dur: i === semis.length - 1 ? q.noteDur * 1.6 : q.noteDur * 0.92, vel: 0.72 }],
+  );
   if (q.gap === 'tonic') {
     // the tonic nearest the two notes it sits between, in the drone voice so it can't pass for a melody note
     for (let i = 0; i + 1 < semis.length; i++) {
-      const tonic = 12 * Math.round((semis[i] + semis[i + 1]) / 24);
+      const [a, b] = [semis[i] ?? semis[i + 1], semis[i + 1] ?? semis[i]];
+      if (a === null || b === null) continue;
+      const tonic = 12 * Math.round((a + b) / 24);
       events.push({ semi: tonic, t: from + i * q.noteIoi + q.noteDur * 1.05, dur: q.noteDur * 0.5, vel: 0.6, sustain: true });
     }
   }
@@ -71,6 +74,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
   const [lit, setLit] = useState<number | null>(null); // after the answer: the note sounding now (semitones from do)
   const [lost, setLost] = useState(false); // after the answer: the key seems to be gone (session/rescue.ts)
   const [octOk, setOctOk] = useState<boolean[] | null>(null); // octave mode: degree and octave both right
+  const [felt, setFelt] = useState<number | null>(null); // after a single note: what it was heard as, if told (session/heard.ts)
+  const [telling, setTelling] = useState(false); // 다르게 들렸어요 was pressed: the next button is that tone
   const [tally, setTally] = useState({ n: 0, ok: 0, streak: 0 });
   const [notice, setNotice] = useState('');
 
@@ -87,6 +92,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     lastContext: null as ContextPhrase | null,
     contextPlayed: false,
     slips: 0, // misses in a row in this key (session/rescue.ts)
+    slipsBefore: 0, // the same before the question just answered, and whether the key was heard with it
+    heardKey: false,
     rescued: false, // this question came with its key's context again because of them
     asking: false, // a question is out and not answered yet
     tPresented: 0,
@@ -100,6 +107,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     probes: 0,
     postReplays: 0,
     postContextReplays: 0,
+    felt: null as number | null, // what the note was heard as, told after the answer (null: nothing told)
+    feltSaved: null as number | null, // the same as far as the followups written so far say
     lastSubmit: null as number | null,
     answered: null as { trialId: Promise<number>; sessionId: number } | null, // followup not written yet
     history: [] as TrialRec[], // what the weakness model is built from (this exercise, not withdrawn)
@@ -177,15 +186,18 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     const a = st.answered;
     if (!a) return;
     if (final) st.answered = null;
-    if (!st.probes && !st.postReplays && !st.postContextReplays) return;
+    const told = st.felt !== st.feltSaved;
+    if (!told && !st.probes && !st.postReplays && !st.postContextReplays) return;
     const f = {
       sessionId: a.sessionId,
       probes: st.probes,
       postReplays: st.postReplays,
       postContextReplays: st.postContextReplays,
+      ...(told ? { felt: st.felt } : {}),
       tLeave: wall(),
     };
     // each followup row holds only the listening since the previous one
+    st.feltSaved = st.felt;
     st.probes = 0;
     st.postReplays = 0;
     st.postContextReplays = 0;
@@ -321,6 +333,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     st.probes = 0;
     st.postReplays = 0;
     st.postContextReplays = 0;
+    st.felt = null;
+    st.feltSaved = null;
     st.tPresented = wall();
     setQ(question);
     setInputs([]);
@@ -329,11 +343,19 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     setOctOk(null);
     setCompared(false);
     setLost(false);
+    setFelt(null);
+    setTelling(false);
     play(question, !!question.context);
   }
 
   /** Target indices the user answers, in input order. */
   const askedOf = (question: Question) => question.target.map((_, i) => i).filter((i) => !question.unasked.includes(i));
+
+  /** The key seems to be gone (session/rescue.ts) and goes on: asked once st.index is the next question's. */
+  const keyLost = (question: Question) => {
+    const st = r.current;
+    return st.slips >= SLIPS && !!st.lastContext && !opensKey(settings.value, exercise, question, st.index);
+  };
 
   async function submit(question: Question, entered: number[]) {
     const st = r.current;
@@ -348,11 +370,13 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     const base = 12 * Math.floor(question.target[0] / 12);
     // On the keyboard a key is a pitch, so nothing is anchored: every note has one right key.
     const keys = question.keyRun !== undefined;
+    // A first note answered 모르겠음 stands in the middle block, where the first note usually is.
     const anchor = !keys && asked.includes(0) ? (st.blocks[0] ?? 0) : 0;
-    const answerSemis = question.target.map((_, i) => (asked.includes(i) ? answer[i] + 12 * ((st.blocks[asked.indexOf(i)] ?? 0) - anchor) : null));
+    const answerSemis = question.target.map((_, i) => (asked.includes(i) && answer[i] !== UNSURE ? answer[i] + 12 * ((st.blocks[asked.indexOf(i)] ?? 0) - anchor) : null));
     const octaveOk = question.target.map((t, i) => correct[i] && (!question.octave || answerSemis[i] === t - base));
     const allCorrect = asked.every((i) => octaveOk[i]);
-    const cmp = !st.exam && !allCorrect && (settings.value.autoCompare ?? true);
+    const named = asked.some((i) => answer[i] !== UNSURE); // something to set beside the right answer
+    const cmp = !st.exam && !allCorrect && named && (settings.value.autoCompare ?? true);
     const sessionId = (await st.sessionId)!;
     const rec: TrialRec = {
       sessionId,
@@ -432,7 +456,9 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     st.lastSubmit = tSubmit;
     st.index++;
     st.prevTargetPc = pc(question.target[question.target.length - 1]);
-    st.slips = countSlips(st.slips, st.contextPlayed || st.contextReplays > 0, asked.map((i) => correct[i]));
+    st.slipsBefore = st.slips;
+    st.heardKey = st.contextPlayed || st.contextReplays > 0;
+    st.slips = countSlips(st.slipsBefore, st.heardKey, asked.map((i) => correct[i]));
     const clean = allCorrect && !st.aided;
     setTally((t) => ({ n: t.n + 1, ok: t.ok + (clean ? 1 : 0), streak: clean ? t.streak + 1 : 0 }));
     setPhase('feedback');
@@ -442,29 +468,29 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     if (st.exam) {
       // no marks, no sound, no buzz: the screen and the pause are the same whatever the answer.
       // `result` stays null, so none of the render paths that show correctness runs.
-      if (settings.value.autoNext) advanceLater(EXAM_ADVANCE_MS);
+      if (settings.value.autoNext) advanceLater(exercise === 'single' ? EXAM_TELL_MS : EXAM_ADVANCE_MS);
       return;
     }
     setResult(correct);
     setOctOk(question.octave ? octaveOk : null);
     setCompared(cmp);
-    setLost(st.slips >= SLIPS && !!st.lastContext && !opensKey(settings.value, exercise, question, st.index));
-    if (!allCorrect) buzz(MISS);
+    setLost(keyLost(question));
+    if (asked.some((i) => answer[i] !== UNSURE && !octaveOk[i])) buzz(MISS);
 
     if (exercise === 'single') {
       const target = question.target[0];
-      const line = keys ? answerLine(question, answer) : [];
-      setMarks(allCorrect ? { [answer[0]]: 'good' } : { [answer[0]]: 'bad', [pc(target)]: 'reveal' });
-      // right: the note resolving home. wrong: the note that was chosen beside the real one, then
-      // the real one resolving, so the two are heard next to each other in the same key.
+      const pressed = keys ? answerLine(question, answer)[0] : null; // the key, in semitones from do
+      setMarks(allCorrect ? { [answer[0]]: 'good' } : { ...(named ? { [answer[0]]: 'bad' as const } : {}), [pc(target)]: 'reveal' });
+      // right, or 모르겠음: the note resolving home. wrong: the note that was chosen beside the real one,
+      // then the real one resolving, so the two are heard next to each other in the same key.
       const path = resolutionPath(target, question.mode);
       const step = 0.34;
       const events: NoteEvent[] = [];
       let t = 0;
-      const both = cmp || (keys && line[0] !== target); // a pressed key is always heard, also one in another octave
-      if (keys && both) {
+      const both = cmp || (pressed !== null && pressed !== target); // a pressed key is always heard, also one in another octave
+      if (pressed !== null && both) {
         // the key just pressed sounds first, as on a piano
-        events.push({ semi: line[0], t, dur: 0.7, vel: 0.6 });
+        events.push({ semi: pressed, t, dur: 0.7, vel: 0.6 });
         t += 1.0;
       } else if (both) {
         // On the pad the real note comes first (since v0.14). In the log, more than half of the
@@ -494,15 +520,19 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       const mine = lineEvents(question, answerLine(question, answer));
       const real = lineEvents(question, question.target, mine.length + 0.5);
       playAfter(question, [...mine.events, ...real.events], { delay: 0.2 });
+    } else if (!named && (settings.value.autoCompare ?? true)) {
+      // nothing but 모르겠음: there is no line of theirs to hear, only the real one
+      playAfter(question, lineEvents(question, question.target).events, { delay: 0.2 });
     }
   }
 
-  /** The melody with the user's answers in place, each put in the octave nearest the real note. */
-  const answerLine = (question: Question, answer: number[]) => {
+  /** The melody with the user's answers in place, each put in the octave nearest the real note. A rest (null) for 모르겠음. */
+  const answerLine = (question: Question, answer: number[]): (number | null)[] => {
     const st = r.current;
     const base = 12 * Math.floor(question.target[0] / 12);
     return question.target.map((t, i) => {
-      if (answer[i] < 0) return t;
+      if (answer[i] === UNSURE) return null;
+      if (answer[i] < 0) return t; // not asked
       const exact = st.answerSemis[i]; // octave mode and keyboard: play it where it was put
       return exact !== null && exact !== undefined ? exact + base : nearest(answer[i], t);
     });
@@ -520,13 +550,53 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
       playAfter(q, [{ semi: p + 12 * oct, t: 0, dur: 0.8, vel: 0.7 }], { delay: 0.01 });
       return;
     }
-    if (st.phase !== 'listening' && st.phase !== 'answer') return; // nothing to answer before the target sounds
+    enter(p, block);
+  }
+
+  /** The answer to the next note asked: a pitch class, or UNSURE. */
+  function enter(p: number, block = 0) {
+    const st = r.current;
+    if (!q || (st.phase !== 'listening' && st.phase !== 'answer')) return; // nothing to answer before the target sounds
     st.tInputs.push(wall());
     buzz(TAP);
     const nextInput = [...st.input, p];
     setInputs(nextInput, [...st.blocks, block]);
     // the keys of a line are silent until it is answered (session/keyboard.ts says why)
     if (nextInput.length >= askedOf(q).length) void submit(q, nextInput);
+  }
+
+  /** 다르게 들렸어요: the next button names the tone. */
+  function tell() {
+    cancelAdvance();
+    setTelling(true);
+  }
+
+  /** What the single note just answered was heard as: a tone, or UNSURE; null takes it back (session/heard.ts). */
+  function report(tone: number | null) {
+    const st = r.current;
+    const last = st.last;
+    if (!q || st.phase !== 'feedback' || !last || last.voided) return;
+    cancelAdvance();
+    buzz(TAP);
+    st.felt = tone; // saved with the followup
+    setFelt(tone);
+    setTelling(false);
+    // the stored trial stays as it was answered; this copy is what the next questions are chosen from
+    const rec: TrialRec = { ...last.rec };
+    if (tone === null) delete rec.felt;
+    else rec.felt = tone;
+    st.history = st.history.map((t) => (t === last.rec ? rec : t));
+    last.rec = rec;
+    st.model = new WeaknessModel(st.history, 150, SELECTION_RECENCY);
+    const p = pc(q.target[0]);
+    const heard = heardAs(rec, 0) === p;
+    st.slips = countSlips(st.slipsBefore, st.heardKey, [heard]);
+    if (!st.exam) {
+      if (rec.correct[0] && !heard) st.retries.miss(q.mode, p, st.index - 1, { register: q.registerOctave, timbre: q.timbre });
+      setLost(keyLost(q));
+    }
+    flash(tone === null ? '들린 음 기록을 지웠어요' : `기록했어요${!st.exam && rec.correct[0] && !heard ? '. 곧 다시 물어볼게요' : ''}`);
+    if (settings.value.autoNext && (st.exam || rec.allCorrect)) advanceLater(st.exam ? EXAM_ADVANCE_MS : TOLD_ADVANCE_MS);
   }
 
   /** A key of the piano keyboard (0 = C3) as a degree and an octave, counted from the do at or under the first target note. */
@@ -613,6 +683,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     const last = st.last;
     if (!last || last.voided) return;
     last.voided = true;
+    setTelling(false);
     addStars(-starsOf(last.rec));
     last.trialId.then((id) => voidTrial(id, last.sessionId)).catch((e) => console.error('withdraw not saved', e));
     st.history = st.history.filter((t) => t !== last.rec);
@@ -639,19 +710,20 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
   }
 
   // PC keyboard: 1–7 = the mode's scale degrees, Shift+n = the tone just above degree n
-  // (major ♭2 ♭3 ♯4 ♭6 ♭7, minor ♭2 ♯3 ♯4 ♯6 ♯7), Space = replay, C = context, H = hint,
-  // Backspace = undo, Enter = next / start
+  // (major ♭2 ♭3 ♯4 ♭6 ♭7, minor ♭2 ♯3 ♯4 ♯6 ♯7), 0 = 모르겠음, Space = replay, C = context,
+  // H = hint, Backspace = undo, Enter = next / start
   const typed = useRef<(e: KeyboardEvent) => void>(() => {});
   typed.current = (e: KeyboardEvent) => {
     const scale = SCALES[q?.mode ?? 'major'];
     const digit = /^Digit([1-7])$/.exec(e.code);
     if (digit) {
-      if (r.current.keys) return; // the digits name degrees, which the piano keyboard keeps to itself
+      if (r.current.keys && !telling) return; // the digits name degrees, which the piano keyboard keeps to itself
       const n = +digit[1];
       const raised = scale[n - 1] + 1;
       const p = e.shiftKey ? (raised < 12 && !scale.includes(raised) ? raised : undefined) : scale[n - 1];
-      if (p !== undefined && q?.choiceSet.includes(p)) pick(p);
-    } else if (e.code === 'Space') replay(false);
+      if (p !== undefined) telling ? report(p) : pick(p);
+    } else if (e.code === 'Digit0') enter(UNSURE);
+    else if (e.code === 'Space') replay(false);
     else if (e.code === 'KeyC') replay(true);
     else if (e.code === 'KeyH') hint();
     else if (e.code === 'Backspace') undo();
@@ -681,16 +753,15 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
     const put = (semi: number, cls: PianoMark['cls'], label = true) => pianoMarks.set(keyOf(semi, q.tonicPc), { cls, name: label ? name(semi) : undefined });
     if (doLit) for (let o = -12; o <= 36; o += 12) put(o, 'do', false);
     if (phase === 'feedback' && exercise === 'single' && input.length) {
-      const mine = input[0] + 12 * (Math.floor(q.target[0] / 12) + (blocks[0] ?? 0));
-      if (result) {
-        const ok = octOk ? octOk[0] : result[0];
-        if (!ok) put(q.target[0], 'reveal');
-        put(mine, ok ? 'good' : result[0] ? 'half' : 'bad');
-      } else if (exam) put(mine, 'mine', false);
+      const mine = input[0] === UNSURE ? null : input[0] + 12 * (Math.floor(q.target[0] / 12) + (blocks[0] ?? 0));
+      const ok = octOk ? octOk[0] : result?.[0];
+      if (result && !ok) put(q.target[0], 'reveal');
+      if (mine !== null && result) put(mine, ok ? 'good' : result[0] ? 'half' : 'bad');
+      if (mine !== null && exam) put(mine, 'mine', false);
     }
     // the keys of a line are silent, so the last one pressed shows (after an exam all of them): a slip can be seen and undone
     if (exercise === 'dictation')
-      input.forEach((p, k) => (phase === 'feedback' ? exam : k === input.length - 1) && put(p + 12 * (Math.floor(q.target[0] / 12) + (blocks[k] ?? 0)), 'mine', false));
+      input.forEach((p, k) => p !== UNSURE && (phase === 'feedback' ? exam : k === input.length - 1) && put(p + 12 * (Math.floor(q.target[0] / 12) + (blocks[k] ?? 0)), 'mine', false));
     if (result && lit !== null) {
       sounding = keyOf(lit, q.tonicPc);
       if (!pianoMarks.has(sounding)) put(lit, 'lit');
@@ -702,6 +773,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
   const octMark = (rel: number) => (rel > 0 ? '▴'.repeat(rel) : rel < 0 ? '▾'.repeat(-rel) : '');
   const anchorBlock = !keys && asked.includes(0) ? (blocks[0] ?? 0) : 0;
   const recorded = exam && phase === 'feedback'; // answered in an exam: nothing to show but the answer given
+  const unsure = exercise === 'single' && input[0] === UNSURE;
 
   return (
     <div class="page">
@@ -753,8 +825,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
               )}
               <br />
               {exam
-                ? '시험이에요. 정답도, 맞았는지도 알려 주지 않고 힌트도 없어요. 문제는 모두 랜덤으로 나와요.'
-                : `긴가민가하면 찍지 말고 힌트를 쓰세요. 틀리면 ${exercise === 'dictation' ? '내 답과 정답을' : keys ? '고른 음과 정답을' : '정답과 고른 음을'} 이어서 들려줘요.`}
+                ? '시험이에요. 정답도, 맞았는지도 알려 주지 않고 힌트도 없어요. 문제는 모두 랜덤으로 나와요. 확신이 없으면 찍지 말고 모르겠음을 누르세요.'
+                : `문제로 나오지 않는 음도 누를 수 있으니 들린 대로 답하세요. 확신이 없으면 찍지 말고 힌트나 모르겠음을 쓰세요. 틀리면 ${exercise === 'dictation' ? '내 답과 정답을' : keys ? '고른 음과 정답을' : '정답과 고른 음을'} 이어서 들려줘요.`}
             </p>
             <button class="primary" onClick={() => next()}>
               첫 문제 듣기
@@ -762,27 +834,64 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
           </>
         ) : exercise === 'single' ? (
           <>
-            <div class={`orb ${hearing ? 'listening' : ''} ${result ? ((octOk ? octOk[0] : result[0]) ? 'good' : 'bad') : ''}`}>
-              {recorded ? '·' : result && q ? name(q.target[0]) : hearing ? '♪' : '?'}
-            </div>
-            <div class="feedback">
-              {recorded
-                ? keys
-                  ? '기록했어요'
-                  : `내 답 ${name(input[0])} · 기록했어요`
-                : result
-                  ? result[0]
-                    ? octOk && !octOk[0]
-                      ? `${name(q!.target[0])} 맞아요. 옥타브만 달라요`
-                      : '정답'
-                    : compared
-                      ? `정답은 ${name(q!.target[0])}. ${keys ? '고른 음 → 정답' : '정답 → 고른 음'} → 해결 순서로 들려요`
-                      : `정답은 ${name(q!.target[0])}였어요. ${keys ? '건반' : '버튼'}을 눌러 비교해 보세요`
-                  : hearing
-                    ? '듣는 중'
-                    : keys
-                      ? '어느 건반일까요?'
-                      : '몇 도일까요?'}
+            {telling && keys ? (
+              // the piano keeps its place below; here the tones have their names, which its keys never show before an answer
+              <>
+                <div key="ask" class="feedback">
+                  어떤 음으로 들렸나요?
+                </div>
+                <div key="tones" class="heard-as">
+                  <DegreePad mode={q!.mode} tonicPc={q!.tonicPc} onPick={report} />
+                </div>
+              </>
+            ) : (
+              <>
+                <div key="orb" class={`orb ${hearing ? 'listening' : ''} ${result ? ((octOk ? octOk[0] : result[0]) ? 'good' : unsure ? 'unsure' : 'bad') : ''}`}>
+                  {recorded ? '·' : result && q ? name(q.target[0]) : hearing ? '♪' : '?'}
+                </div>
+                <div key="say" class="feedback">
+                  {telling
+                    ? '어떤 음으로 들렸나요?'
+                    : recorded
+                      ? unsure
+                        ? '모르겠음으로 기록했어요'
+                        : keys
+                          ? '기록했어요'
+                          : `내 답 ${name(input[0])} · 기록했어요`
+                      : result
+                        ? result[0]
+                          ? octOk && !octOk[0]
+                            ? `${name(q!.target[0])} 맞아요. 옥타브만 달라요`
+                            : '정답'
+                          : unsure
+                            ? `정답은 ${name(q!.target[0])}. 정답 → 해결 순서로 들려요`
+                            : compared
+                              ? `정답은 ${name(q!.target[0])}. ${keys ? '고른 음 → 정답' : '정답 → 고른 음'} → 해결 순서로 들려요`
+                              : `정답은 ${name(q!.target[0])}였어요. ${keys ? '건반' : '버튼'}을 눌러 비교해 보세요`
+                        : hearing
+                          ? '듣는 중'
+                          : keys
+                            ? '어느 건반일까요?'
+                            : '몇 도일까요?'}
+                </div>
+              </>
+            )}
+            {/* how it was heard, whatever was pressed (session/heard.ts). The row is always there, so the orb does not move */}
+            <div class="row told">
+              {telling ? (
+                <button class="chip" onClick={() => setTelling(false)}>
+                  닫기
+                </button>
+              ) : phase === 'feedback' && !unsure && !r.current.last?.voided ? (
+                <>
+                  <button class={`chip ${felt !== null && felt !== UNSURE ? 'on' : ''}`} onClick={() => (felt !== null && felt !== UNSURE ? report(null) : tell())}>
+                    {felt !== null && felt !== UNSURE ? `들린 음: ${name(felt)}` : '다르게 들렸어요'}
+                  </button>
+                  <button class={`chip ${felt === UNSURE ? 'on' : ''}`} onClick={() => report(felt === UNSURE ? null : UNSURE)}>
+                    확신이 없었어요
+                  </button>
+                </>
+              ) : null}
             </div>
           </>
         ) : (
@@ -792,7 +901,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
                 const k = asked.indexOf(i);
                 const free = k < 0; // played but not asked for
                 const filled = !free && k < input.length;
-                const cls = free ? 'free' : result ? (octOk ? (octOk[i] ? 'good' : result[i] ? 'half' : 'bad') : result[i] ? 'good' : 'bad') : filled ? 'filled' : k === input.length ? 'cur' : '';
+                const blank = filled && input[k] === UNSURE;
+                const cls = free ? 'free' : result && blank ? 'unsure' : result ? (octOk ? (octOk[i] ? 'good' : result[i] ? 'half' : 'bad') : result[i] ? 'good' : 'bad') : filled ? 'filled' : k === input.length ? 'cur' : '';
                 const wrong = result && !free && (octOk ? !octOk[i] : !result[i]);
                 return (
                   <div
@@ -806,6 +916,8 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
                     <div>
                       {free ? (
                         <span class="muted">{result ? name(t) : '♪'}</span>
+                      ) : blank ? (
+                        '?'
                       ) : filled && keys && !result ? (
                         '●' // no degree names before the answer
                       ) : filled ? (
@@ -850,7 +962,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
             </div>
             {askedResult && !askedResult.every(Boolean) && (
               <div class="row">
-                <button onClick={() => playLine('answer')}>내 답 듣기</button>
+                {input.some((p) => p !== UNSURE) && <button onClick={() => playLine('answer')}>내 답 듣기</button>}
                 <button onClick={() => playLine('target')}>정답 듣기</button>
               </div>
             )}
@@ -886,7 +998,7 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
                 </button>
               </div>
             ) : (
-              <div class="caption">{exam ? '' : `${keys ? '건반' : '버튼'}을 누르면 이 조에서 그 음이 들려요`}</div>
+              <div class="caption">{telling && !keys ? '들린 음을 아래에서 고르세요' : exam ? '' : `${keys ? '건반' : '버튼'}을 누르면 이 조에서 그 음이 들려요`}</div>
             )
           ) : (
             <div class="controls minor">
@@ -898,18 +1010,20 @@ export function Trainer({ exercise }: { exercise: DegreeExercise }) {
               <button class="ghost" onClick={skip}>
                 건너뛰기
               </button>
+              <button class="reply" onClick={() => enter(UNSURE)} disabled={phase === 'context'}>
+                모르겠음
+              </button>
             </div>
           )}
           {keys ? (
             <PianoPad onKey={pickKey} marks={pianoMarks} disabled={phase === 'context' || recorded} show={sounding} question={q} />
           ) : (
           <DegreePad
-            choices={q.choiceSet}
             mode={q.mode}
             tonicPc={q.tonicPc}
-            onPick={pick}
+            onPick={telling ? report : pick}
             marks={marks}
-            disabled={phase === 'context' || recorded}
+            disabled={phase === 'context' || (recorded && !telling)}
             octaves={q.octave ? [-1, 0, 1] : undefined}
             resetKey={q}
             lit={lit === null ? null : { pc: pc(lit), oct: Math.floor(lit / 12) - Math.floor(q.target[0] / 12) }}

@@ -7,6 +7,7 @@
 // BB|BB, so the stats classify trials by the trial that actually came before them.
 import type { Selection, SessionRec, TrialRec } from '../data/db';
 import { type Mode, pc } from '../music/theory';
+import { UNSURE, heardAs } from '../session/heard';
 
 export interface Slot {
   selection: Selection;
@@ -68,7 +69,8 @@ export function withHints(trials: TrialRec[], sessions: SessionRec[]): TrialRec[
  * Time from each note first sounding to its answer, aligned with `target` (one value for
  * single notes). Measured from the first presentation, so time spent on replays counts as
  * deliberation. NaN where it can't be measured: unscored notes, inputs made before the note
- * sounded, and old records (no tPlays) whose onset a replay overwrote.
+ * sounded, and old records (no tPlays) whose onset a replay overwrote. NaN for 모르겠음 too: that
+ * time says when the user gave up, not how long an answer took.
  */
 export function noteLatencies(t: TrialRec): number[] {
   const onsetKnown = t.tPlays !== undefined || t.replays + t.contextReplays === 0;
@@ -81,7 +83,7 @@ export function noteLatencies(t: TrialRec): number[] {
           const k = asked.indexOf(i);
           return (k < 0 ? NaN : (t.tInputs[k] ?? NaN)) - (t.tAudioStart + i * ioi);
         });
-  return raw.map((x, i) => (onsetKnown && scored(t, i) && x >= 0 ? x : NaN));
+  return raw.map((x, i) => (onsetKnown && scored(t, i) && t.answer[i] !== UNSURE && x >= 0 ? x : NaN));
 }
 
 /** Mean of the measurable note latencies, NaN if there are none. */
@@ -158,18 +160,20 @@ export function patternNotes(t: TrialRec, key: string): number[] {
 }
 
 const SHAKY = 0.3; // a right answer that was slow or needed a replay
-const AIDED = 0.6; // a right answer after the hint button
+const AIDED = 0.6; // a right answer after the hint button, or one reported as not sure
 
 /**
  * Error weight for each pattern of a finished trial. Correct answers that were slow,
- * replayed or hinted count partly. Unscored notes are left out; a two-note move with one
- * unscored note is scored on its other note.
+ * replayed or hinted count partly, and one reported as heard as another tone counts as a miss
+ * (session/heard.ts). Unscored notes are left out; a two-note move with one unscored note is
+ * scored on its other note.
  */
 export function outcomes(t: TrialRec, slowMs: number): Outcome[] {
   const soft = t.aided ? AIDED : latency(t) > slowMs || replayed(t) ? SHAKY : 0;
   if (t.exercise === 'single') {
     if (!scored(t, 0)) return [];
-    const err = t.correct[0] ? soft : 1;
+    const heard = heardAs(t, 0);
+    const err = !t.correct[0] ? 1 : heard === pc(t.target[0]) ? soft : heard === UNSURE ? AIDED : 1;
     return singlePatterns(t).map((key) => ({ key, err }));
   }
   const m = modeTag(t.mode);
@@ -272,7 +276,7 @@ export class WeaknessModel {
       if (this.rts.length > 300) this.rts.shift();
     }
     this.addOutcomes(outcomes(t, slow));
-    // what each degree gets mistaken for
+    // what each degree gets mistaken for, as far as the user could say
     const m = modeTag(t.mode);
     t.target.forEach((s, i) => {
       if (!scored(t, i)) return;
@@ -280,7 +284,8 @@ export class WeaknessModel {
       let row = this.conf.get(key);
       if (!row) this.conf.set(key, (row = new Map()));
       for (const [a, w] of row) row.set(a, w * this.recency);
-      if (!t.correct[i] && t.answer[i] >= 0) row.set(t.answer[i], (row.get(t.answer[i]) ?? 0) + 1);
+      const heard = heardAs(t, i);
+      if (heard >= 0 && heard !== pc(s)) row.set(heard, (row.get(heard) ?? 0) + 1);
     });
   }
 

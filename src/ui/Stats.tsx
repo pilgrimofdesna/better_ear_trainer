@@ -4,8 +4,9 @@ import { ChordStats } from './ChordStats';
 import { ProgressionStats } from './ProgressionStats';
 import { Bars, STAGE_NAMES, StageLegend, TREND_COLORS, Trend, fmt, sec, timbreName } from './statsParts';
 import { allTrials, db, type DegreeExercise, type Exercise, type TrialRec } from '../data/db';
-import { analyze, keyHold, mastery, pct, type KeyHold, type MasteryRow } from '../adaptive/stats';
+import { analyze, heardReport, keyHold, mastery, pct, type KeyHold, type MasteryRow } from '../adaptive/stats';
 import { tagMode, withHints } from '../adaptive/model';
+import { UNSURE } from '../session/heard';
 import { DEGREE_LABELS, SOLFEGE, labelFor, type Mode } from '../music/theory';
 import { lastExercise, patch, settings } from '../settings';
 
@@ -141,6 +142,61 @@ function KeyHoldCard({ hold, melody }: { hold: { none: KeyHold; drone: KeyHold }
   );
 }
 
+/** 모르겠음과 들린 음: what the answers alone do not say (session/heard.ts). Shown once there is something to tell. */
+function HeardCard({ trials, keys }: { trials: TrialRec[]; keys: boolean }) {
+  const h = useMemo(() => heardReport(trials), [trials]);
+  if (!h.rows.length && !h.slips) return null;
+  const all = h.named.n + h.unsure;
+  const told = h.rows.some((r) => r.felt.size || r.doubt);
+  const bothModes = new Set(h.rows.map((r) => r.mode)).size > 1;
+  return (
+    <div class="card">
+      <h2>모르겠음과 들린 음</h2>
+      <p class="muted small">
+        {h.unsure > 0 && `모르겠음은 답 ${all}개 중 ${h.unsure}개(${fmt(h.unsure / all)})예요. 정답률에는 맞히지 못한 것으로 들어가고, 모르겠음을 뺀 정답률은 ${fmt(pct(h.named))}예요. `}
+        {h.hidden > 0 && `맞혔지만 다른 음으로 들렸던 문제가 ${h.hidden}개 있어요. 정답률에는 맞힌 것으로 들어가 있어요. `}
+        {h.slips > 0 && `음은 맞게 들었는데 ${keys ? '건반' : '버튼'}을 잘못 누른 문제가 ${h.slips}개 있어요.`}
+      </p>
+      {h.rows.length > 0 && (
+        <div class="scroll-x">
+          <table class="grid">
+            <thead>
+              <tr>
+                <th>음</th>
+                <th>출제</th>
+                <th>모르겠음</th>
+                {told && <th>다르게 들림</th>}
+                {told && <th>답했지만 확신 없음</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {h.rows.map((r) => (
+                <tr>
+                  <td>
+                    {bothModes ? `${MODE_NAMES[r.mode]} ` : ''}
+                    {degName(r.pc, r.mode)}
+                  </td>
+                  <td>{r.n}</td>
+                  <td>{r.unsure || ''}</td>
+                  {told && (
+                    <td>
+                      {[...r.felt]
+                        .sort((x, y) => y[1] - x[1])
+                        .map(([p, n]) => `${degName(p, r.mode)} ${n}번`)
+                        .join(', ')}
+                    </td>
+                  )}
+                  {told && <td>{r.doubt || ''}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const EXERCISES: readonly [Exercise, string][] = [
   ['single', '개별 음'],
   ['dictation', '딕테이션'],
@@ -216,13 +272,16 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
   const hasKeys = !!trials?.some((t) => t.exercise === ex && t.keyboard);
   const keys = hasKeys && (keysPick ?? !!settings.value[ex].keys);
   const ofEx = useMemo(() => (trials ? trials.filter((t) => t.exercise === ex && !!t.keyboard === keys) : null), [trials, ex, keys]);
-  const a = useMemo(() => (ofEx ? analyze(ofEx.filter((t) => !mode || t.mode === mode), { cleanOnly: clean }) : null), [ofEx, mode, clean]);
+  const ofMode = useMemo(() => (ofEx && mode ? ofEx.filter((t) => t.mode === mode) : ofEx), [ofEx, mode]);
+  const a = useMemo(() => (ofMode ? analyze(ofMode, { cleanOnly: clean }) : null), [ofMode, clean]);
   const map = useMemo(() => (ofEx ? mastery(ofEx) : []), [ofEx]);
   const hold = useMemo(() => (ofEx ? keyHold(ofEx) : null), [ofEx]);
   const guesses = map.filter((r) => r.guessed && (!mode || r.mode === mode));
   const d = (p: number) => degName(p, mode);
-  // asked degrees, and on the keyboard also the keys pressed that were never asked
-  const answered = a ? [...new Set([...a.degrees.map((x) => x.pc), ...[...a.confusion.keys()].map((k) => +k.split('>')[1])])].filter((p) => p >= 0).sort((x, y) => x - y) : [];
+  // asked degrees, the tones pressed that were never asked, and 모르겠음 at the end
+  const pressed = a ? new Set([...a.confusion.keys()].map((k) => +k.split('>')[1])) : new Set<number>();
+  const answered = a ? [...new Set([...a.degrees.map((x) => x.pc), ...pressed])].filter((p) => p >= 0).sort((x, y) => x - y) : [];
+  if (pressed.has(UNSURE)) answered.push(UNSURE);
 
   return (
     <>
@@ -264,7 +323,7 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
               <b>모를 때 누르는 답:</b>{' '}
               {guesses.map((g) => `${MODE_NAMES[g.mode]} ${degName(g.pc, g.mode)} (${fmt(g.fa)})`).join(' · ')}
               <br />
-              괄호는 그 음이 아닌데 그 답을 누른 비율이에요. 이 음들의 정답률은 실제보다 높게 나와요. 긴가민가하면 찍지 말고 힌트나 다시 듣기를 쓰세요.
+              괄호는 그 음이 아닌데 그 답을 누른 비율이에요. 이 음들의 정답률은 실제보다 높게 나와요. 확신이 없으면 찍지 말고 다시 듣기, 힌트, 모르겠음을 쓰세요.
             </div>
           )}
 
@@ -275,6 +334,8 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
             </p>
             <MasteryMap rows={map} />
           </div>
+
+          {ofMode && <HeardCard trials={ofMode} keys={keys} />}
 
           {ex === 'dictation' && a.errorTypes.ok + a.errorTypes.shifted + a.errorTypes.firstWrong + a.errorTypes.laterWrong > 0 && (
             <div class="card">
@@ -379,7 +440,7 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
           <div class="card">
             <h2>바로 들린 음과 따져서 답한 음</h2>
             <p class="muted small">
-              음이 처음 울린 순간부터 답할 때까지 (딕테이션은 음마다, 다시 듣기에 쓴 시간 포함). {sec(a.fastMs)} 안에 답하면 "바로 들림"으로 봐요. 정답 중앙값 {sec(a.rtMedian.correct)}, 오답 중앙값 {sec(a.rtMedian.wrong)}.
+              음이 처음 울린 순간부터 답할 때까지 (딕테이션은 음마다, 다시 듣기에 쓴 시간 포함, 모르겠음은 뺌). {sec(a.fastMs)} 안에 답하면 "바로 들림"으로 봐요. 정답 중앙값 {sec(a.rtMedian.correct)}, 오답 중앙값 {sec(a.rtMedian.wrong)}.
               {a.aided > 0 && ` 힌트를 쓴 문제 ${a.aided}개는 맞혀도 정답으로 세지 않았어요.`}
             </p>
             <Bars
@@ -395,7 +456,7 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
           <div class="card">
             <h2>디그리별 (찍기 보정)</h2>
             <p class="muted small">
-              정답률만 보면 긴가민가할 때 자주 누르는 답이 높게 나와요. "누른 횟수"와 오경보율(아닌데 그 답을 고른 비율)을 빼서 보정한 값이 진짜 구분 능력에 가깝습니다. 우연 정답률 평균 {fmt(a.chance)}.
+              정답률만 보면 확신 없이 자주 누르는 답이 높게 나와요. "누른 횟수"와 오경보율(아닌데 그 답을 고른 비율)을 빼서 보정한 값이 진짜 구분 능력에 가깝습니다. 우연 정답률 평균 {fmt(a.chance)}.
               {!mode && ' 장조와 단조를 합친 표예요. 위에서 조를 고르면 따로 볼 수 있어요.'}
             </p>
             <div class="scroll-x">
@@ -432,14 +493,14 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
 
           <div class="card">
             <h2>혼동 행렬</h2>
-            <p class="muted small">행 = 실제 음, 열 = 고른 답</p>
+            <p class="muted small">행 = 실제 음, 열 = 고른 답{pressed.has(UNSURE) && ', ? = 모르겠음'}</p>
             <div class="scroll-x">
               <table class="grid">
                 <thead>
                   <tr>
                     <th />
                     {answered.map((p) => (
-                      <th>{d(p)}</th>
+                      <th>{p === UNSURE ? '?' : d(p)}</th>
                     ))}
                   </tr>
                 </thead>
@@ -450,7 +511,7 @@ function DegreeStats({ trials, ex, mode, clean }: { trials: TrialRec[] | null; e
                       {answered.map((p) => {
                         const v = a.confusion.get(`${row.pc}>${p}`) ?? 0;
                         const share = row.n ? v / row.n : 0;
-                        const bg = row.pc === p ? `rgba(246,215,122,${share * 0.6})` : `rgba(255,143,163,${share * 0.9})`;
+                        const bg = row.pc === p ? `rgba(246,215,122,${share * 0.6})` : p === UNSURE ? `rgba(143,199,255,${share * 0.6})` : `rgba(255,143,163,${share * 0.9})`;
                         return <td style={{ background: v ? bg : undefined }}>{v || ''}</td>;
                       })}
                     </tr>

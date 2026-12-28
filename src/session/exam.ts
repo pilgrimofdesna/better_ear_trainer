@@ -19,10 +19,11 @@
 //   a confusion, or weak-spot picks would each give away which answers were wrong, so every exam
 //   question is drawn at random from the options in play;
 // - a pause that depends on the answer: practice moves on by itself only after a hit, so an exam
-//   waits the same EXAM_ADVANCE_MS whatever the answer was.
+//   waits the same time whatever the answer was (EXAM_ADVANCE_MS, EXAM_TELL_MS).
 // Kept: the answer the user gave (shown neutrally, so a mis-tap can be seen and withdrawn with
-// 방금 기록 지우기), replays before answering, skip. No score at the end:
-// results are read in 기록과 분석 or in the uploaded log.
+// 방금 기록 지우기), replays before answering, skip. Since v0.17 also 모르겠음, and telling how a single
+// note was heard (heard.ts): both are the user's own words and say nothing about being right.
+// No score at the end: results are read in 기록과 분석 or in the uploaded log.
 //
 // How it is wired: `settings.exam` (opt-in, default false; chosen on Home, ModeSwitch) is read
 // once when a trainer mounts, so a session is all practice or all exam, as its settings
@@ -41,3 +42,6 @@ export const examSlot = (slot: Slot): Slot => ({ ...slot, selection: 'random' })
  * read back the answer given, and the same for every answer.
  */
 export const EXAM_ADVANCE_MS = 700;
+
+/** The same after a single note, where 다르게 들렸어요 and 확신이 없었어요 have to be reached in time (pressing one stops the wait). */
+export const EXAM_TELL_MS = 1500;

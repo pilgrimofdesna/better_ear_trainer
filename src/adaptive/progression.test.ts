@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProgressionTrialRec } from '../data/db';
+import { UNSURE } from '../session/heard';
 import { ProgressionModel, analyzeProgressions, chordLatencies, progressionHits, progressionOutcomes, progressionPatterns, rootMotion } from './progression';
 
 const POOL = [0, 2, 4, 5, 7, 9];
@@ -72,6 +73,25 @@ describe('scoring a progression', () => {
     const early = trial(0, [0, 5], [0, 5]);
     early.tInputs[1] = early.tAudioStart + 1000; // pressed before the second chord sounded
     expect(chordLatencies(early)[1]).toBeNaN();
+  });
+});
+
+describe('모르겠음', () => {
+  const blank = () => trial(1, [0, 9, 7], [0, UNSURE, 7]);
+
+  it('is a miss without being a confusion, and has no answer time', () => {
+    expect(progressionHits(blank())).toEqual([true, false, true]);
+    expect(progressionOutcomes(blank(), Infinity).find((o) => o.key === 'fn:M:9')!.err).toBe(1);
+    expect(chordLatencies(blank()).map(Number.isFinite)).toEqual([true, false, true]);
+    const model = new ProgressionModel(Array.from({ length: 6 }, blank));
+    expect(model.errorRate('fn:M:9')).toBeGreaterThan(0.6);
+    for (const r of POOL) expect(model.confused('major', 9, r)).toBe(0);
+  });
+
+  it('has its own count in the statistics', () => {
+    const six = analyzeProgressions(Array.from({ length: 6 }, blank)).rows.find((r) => r.root === 9)!;
+    expect(six).toMatchObject({ n: 6, hit: 0, unsure: 6, top: null, stage: 'weak' });
+    expect(six.answers.size).toBe(0);
   });
 });
 

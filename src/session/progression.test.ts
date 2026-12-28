@@ -7,6 +7,7 @@ import { canFollow, keyStaysClear, rootsIn } from '../music/progression';
 import { pc } from '../music/theory';
 import { PROGRESSION_RUN, buildProgressionQuestion, type ProgressionQuestion } from './progressionQuestion';
 import { bassScene, chordScene, chordsScene, unfoldScene, voicedAs } from './progressionScenes';
+import { UNSURE } from './heard';
 import { countSlips, slipped } from './rescue';
 import { opensKey } from './question';
 import { KEY_RUN } from './keyboard';
@@ -180,6 +181,20 @@ describe('what is heard after the answer', () => {
     const voiced = voicedAs(q, answer);
     expect(pc(voiced[1][0])).toBe(answer[1]);
     for (const i of [0, 2, 3]) expect(voiced[i]).toBe(q.voiced[i]);
+  });
+
+  it('모르겠음 is a rest: no notes and no cloud, and the chord after it lies near the one before', () => {
+    const answer = q.roots.map((r, i) => (i === 1 ? UNSURE : r));
+    const voiced = voicedAs(q, answer);
+    expect(voiced[1]).toEqual([]);
+    for (const i of [0, 2, 3]) expect(voiced[i]).toBe(q.voiced[i]);
+    const scene = chordsScene(q, '♪ 내 답', { answer, step: 1 });
+    expect(scene.score.chords.map((c) => c.from)).toEqual([0, 2, 3]);
+    expect(scene.events.some((e) => e.t === 1)).toBe(false);
+    expect(scene.length).toBe(chordsScene(q, '', { step: 1 }).length);
+    // first of all, with a wrong chord right after it
+    const wrong = q.pool.find((p) => p !== q.roots[1])!;
+    expect(voicedAs(q, [UNSURE, wrong, UNSURE, q.roots[3]]).map((v) => v.length)).toEqual([0, 4, 0, 4]);
   });
 
   it('the bass alone, and one chord by itself', () => {

@@ -31,6 +31,7 @@ export function ChordStats({ clean }: { clean: boolean }) {
 
   // sus4 and sus2 told apart: how often one was answered as the other
   const split = trials.filter((t) => t.splitSus);
+  const unsure = a.rows.reduce((n, r) => n + r.unsure, 0);
   const s4as2 = split.filter((t) => t.quality === 'sus4' && t.answer === 'sus2').length;
   const s2as4 = split.filter((t) => t.quality === 'sus2' && t.answer === 'sus4').length;
   const nSus4 = split.filter((t) => t.quality === 'sus4').length;
@@ -89,7 +90,7 @@ export function ChordStats({ clean }: { clean: boolean }) {
 
       <div class="card">
         <h2>혼동 행렬</h2>
-        <p class="muted small">행 = 울린 코드, 열 = 고른 답</p>
+        <p class="muted small">행 = 울린 코드, 열 = 고른 답{unsure > 0 && ', ? = 모르겠음'}</p>
         <div class="scroll-x">
           <table class="grid">
             <thead>
@@ -98,6 +99,7 @@ export function ChordStats({ clean }: { clean: boolean }) {
                 {a.columns.map((c) => (
                   <th>{CHORD_NAMES[c.answer]}</th>
                 ))}
+                {unsure > 0 && <th>?</th>}
                 <th>정답률</th>
               </tr>
             </thead>
@@ -111,6 +113,7 @@ export function ChordStats({ clean }: { clean: boolean }) {
                     const bg = isRightFor(row.shape, c.answer) ? `rgba(246,215,122,${share * 0.6})` : `rgba(255,143,163,${share * 0.9})`;
                     return <td style={{ background: v ? bg : undefined }}>{v || ''}</td>;
                   })}
+                  {unsure > 0 && <td style={{ background: row.unsure ? `rgba(143,199,255,${(row.unsure / row.n) * 0.6})` : undefined }}>{row.unsure || ''}</td>}
                   <td class={row.n < 8 ? 'dim' : ''}>
                     {fmt(row.hit)} <span class="muted">· {row.n}</span>
                   </td>
@@ -123,12 +126,13 @@ export function ChordStats({ clean }: { clean: boolean }) {
                     {c.offeredNot ? fmt(c.fa / c.offeredNot) : '–'}
                   </td>
                 ))}
+                {unsure > 0 && <td />}
                 <td />
               </tr>
             </tbody>
           </table>
         </div>
-        <p class="muted small">정답률은 힌트 없이 맞힌 비율이에요. 오경보는 다른 코드가 울렸을 때 그 버튼을 누른 비율로, 높을수록 모를 때 누르는 답이에요.</p>
+        <p class="muted small">정답률은 힌트 없이 맞힌 비율이고, 모르겠음은 맞히지 못한 것으로 세요. 오경보는 다른 코드가 울렸을 때 그 버튼을 누른 비율로, 높을수록 모를 때 누르는 답이에요.</p>
         {nSus4 + nSus2 > 0 && (
           <p class="small">
             sus4와 sus2를 나눠 답할 때: sus4를 sus2로 {s4as2}/{nSus4}, sus2를 sus4로 {s2as4}/{nSus2}

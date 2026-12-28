@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChordModel, analyzeChords, chordLatency, chordOk, chordOutcomes, chordPatterns, isRightFor } from './chord';
 import { SELECTION_RECENCY } from './model';
 import type { ChordTrialRec } from '../data/db';
-import { type ChordAnswer, type Quality, type Shape, voicing } from '../music/chords';
+import { type ChordAnswer, type ChordReply, type Quality, type Shape, voicing } from '../music/chords';
 
 const ALL: Quality[] = ['maj', 'min', 'dim', 'aug', 'sus4', 'sus2'];
 const MERGED: ChordAnswer[] = ['maj', 'min', 'dim', 'aug', 'sus'];
@@ -21,7 +21,7 @@ interface Extra {
  * right button is worked out here, not by the code under test: sus4 and sus2 share "sus"
  * unless the trial says they were split.
  */
-function rec(quality: Quality, answer: ChordAnswer | 'ok', at: Partial<ChordTrialRec> & Extra = {}): ChordTrialRec {
+function rec(quality: Quality, answer: ChordReply | 'ok', at: Partial<ChordTrialRec> & Extra = {}): ChordTrialRec {
   const { latency = 2000, replayed = false, ...over } = at;
   const i = made++;
   const splitSus = over.splitSus ?? false;
@@ -70,7 +70,7 @@ function rec(quality: Quality, answer: ChordAnswer | 'ok', at: Partial<ChordTria
   return { ...t, patterns: chordPatterns(t) };
 }
 
-const many = (n: number, quality: Quality, answer: ChordAnswer | 'ok', at: Partial<ChordTrialRec> & Extra = {}) =>
+const many = (n: number, quality: Quality, answer: ChordReply | 'ok', at: Partial<ChordTrialRec> & Extra = {}) =>
   Array.from({ length: n }, () => rec(quality, answer, at));
 
 /** Deterministic Math.random so the draws below give the same numbers on every run. */
@@ -352,6 +352,39 @@ describe('ChordModel', () => {
       expect(shares(fading, 'dim', ALL, false)('min')).toBeLessThan(0.33);
       expect(shares(lasting, 'dim', ALL, false)('min')).toBeGreaterThan(0.85);
     });
+  });
+});
+
+describe('모르겠음', () => {
+  const log = () => [...many(6, 'dim', 'unsure'), ...many(2, 'dim', 'min'), ...many(4, 'maj', 'ok')];
+
+  it('is a miss, but dim is not taken for anything by it', () => {
+    const [t] = many(1, 'dim', 'unsure');
+    expect(chordOk(t)).toBe(false);
+    expect(chordOutcomes(t, Infinity).every((o) => o.err === 1)).toBe(true);
+    const a = analyzeChords(log());
+    const dim = a.rows.find((r) => r.shape === 'dim')!;
+    expect(dim).toMatchObject({ n: 8, hit: 0, unsure: 6, top: { answer: 'min', share: 0.25 }, stage: 'weak' });
+    expect([...dim.answers]).toEqual([['min', 2]]);
+    expect(a.rows.find((r) => r.shape === 'maj')!.unsure).toBe(0);
+  });
+
+  it('is no column of its own among the buttons', () => {
+    const a = analyzeChords(log());
+    expect(a.columns.map((c) => c.answer)).toEqual(MERGED);
+    expect(a.columns.reduce((n, c) => n + c.pressed, 0)).toBe(6);
+  });
+
+  it('gives no contrast partner a head start', () => {
+    seed(5);
+    const m = new ChordModel(many(30, 'dim', 'unsure'));
+    const got = new Map<Quality, number>();
+    for (let i = 0; i < 4000; i++) {
+      const p = m.partner('dim', ALL, false)!;
+      got.set(p, (got.get(p) ?? 0) + 1);
+    }
+    for (const q of ['maj', 'min', 'aug'] as const) expect(got.get(q)! / 4000).toBeCloseTo(0.25, 1);
+    vi.restoreAllMocks();
   });
 });
 

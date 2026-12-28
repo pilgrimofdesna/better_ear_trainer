@@ -95,8 +95,8 @@ export function opensKey(s: Settings, exercise: DegreeExercise, prev: Pick<Quest
   return prev?.keyRun === undefined || prev.keyRun + 1 >= KEY_RUN;
 }
 
-/** On the piano keyboard every key is an answer, in the scale or not. */
-const ALL_KEYS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+/** Every tone can be answered, also one that is never asked: on the keyboard, and since v0.17 on the buttons (session/heard.ts). */
+const ALL_TONES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 const circ = (a: number, b: number) => Math.abs((((a - b) % 12) + 18) % 12 - 6); // pitch-class distance
 
@@ -228,7 +228,7 @@ export function buildQuestion(a: BuildArgs): Question {
       unasked: [],
       octave: !!kb?.octave,
       ...(kb ? { keyRun: newKey && !sameKey ? 0 : run } : {}),
-      choiceSet: kb ? ALL_KEYS : pool,
+      choiceSet: ALL_TONES,
       degreePool: pool,
       biasPattern: plan?.pattern,
       biasLevel: plan?.level,
@@ -264,7 +264,7 @@ export function buildQuestion(a: BuildArgs): Question {
         if (!diffs.length || diffs.length > Math.max(1, Math.floor(length / 3))) continue;
         if (!diffs.every((i) => circ(now[i], before[i]) <= 2)) continue;
         const i = diffs[0];
-        const lure = model.confusions(mode, before[i])[0]?.answer;
+        const lure = model.confusions(mode, before[i]).find((c) => pool.includes(c.answer))?.answer;
         const score = -diffs.length + (diffs.length === 1 && lure === now[i] ? 3 : 0) + Math.random() * 0.5;
         if (!best || score > best.score) best = { m: c, score, i };
       }
@@ -328,7 +328,7 @@ export function buildQuestion(a: BuildArgs): Question {
     unasked: lastOnly ? melody.semis.map((_, i) => i).slice(0, -1) : [],
     octave,
     ...(kb ? { keyRun: newKey && !sameKey ? 0 : run } : {}),
-    choiceSet: kb ? ALL_KEYS : pool,
+    choiceSet: ALL_TONES,
     degreePool: pool,
     biasPattern,
     biasLevel,

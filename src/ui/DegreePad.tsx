@@ -5,10 +5,10 @@ import { settings } from '../settings';
 const OCTAVE_NAMES: Record<number, string> = { [-1]: '▾ 낮은 옥타브', 0: '가운데 (첫 음은 보통 여기)', 1: '높은 옥타브 ▴' };
 
 /**
- * Where the buttons stand: up to seven side by side; more than that, all twelve tones in two rows
- * of six, every one a semitone from the next, as in the mastery map of the statistics. A tone that
- * is not in play leaves its place empty, so the others stay where they are. (A chosen set of exactly
- * eight still changes to one row when a drone takes do out of it, as it did before.)
+ * Always all twelve tones, in two rows of six, every one a semitone from the next, as in the
+ * mastery map of the statistics. Tones that are never asked are there too and look no different:
+ * a note can be heard as one of them (session/heard.ts), and every tone keeps its place whatever
+ * the set, the mode and the drone.
  *
  * Up to v0.15 the scale tones stood in one row and the others above the gaps between them, which
  * is the picture of a piano in C. The piano keyboard (session/keyboard.ts) asks for the same
@@ -16,17 +16,13 @@ const OCTAVE_NAMES: Record<number, string> = { [-1]: '▾ 낮은 옥타브', 0: 
  * (3 is a white key in C and a black one in D). For the same reason no button is darker than
  * another here.
  */
-export function padSlots(choices: readonly number[]): { cols: number; slots: (number | null)[] } {
-  if (choices.length <= 7) return { cols: choices.length, slots: [...choices] };
-  return { cols: 6, slots: Array.from({ length: 12 }, (_, p) => (choices.includes(p) ? p : null)) };
-}
+const TONES = Array.from({ length: 12 }, (_, p) => p);
 
 export interface PadMark {
   [pc: number]: 'good' | 'bad' | 'reveal' | undefined;
 }
 
 export function DegreePad({
-  choices,
   mode,
   tonicPc,
   onPick,
@@ -36,7 +32,6 @@ export function DegreePad({
   resetKey,
   lit = null,
 }: {
-  choices: number[];
   mode: Mode;
   tonicPc: number;
   onPick: (pc: number, octave: number) => void;
@@ -77,10 +72,9 @@ export function DegreePad({
       {small !== 'none' && small !== big && <span class="sol">{labelFor(small, p, mode, tonicPc)}</span>}
     </button>
   );
-  const { cols, slots } = padSlots(choices);
   const block = (oct: number, style: Record<string, string> = {}) => (
-    <div class="pad flat" style={{ '--n': String(cols), ...style }}>
-      {slots.map((p, i) => (p === null ? <div key={`off${i}`} class="deg off" aria-hidden="true" /> : button(p, oct)))}
+    <div class="pad flat" style={{ '--n': '6', ...style }}>
+      {TONES.map((p) => button(p, oct))}
     </div>
   );
   if (octaves) {

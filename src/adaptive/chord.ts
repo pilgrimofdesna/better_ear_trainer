@@ -1,6 +1,7 @@
 // Weakness model and statistics for the chord exercise. Scoring follows the degree
 // exercises: a right answer that was slow or needed a replay counts partly, one after the
 // hint counts mostly as a miss, and the random half of the questions is the measurement.
+// 모르겠음 is a miss that is not a confusion with any chord (session/heard.ts).
 import type { ChordTrialRec } from '../data/db';
 import { type ChordAnswer, type Quality, type Shape, answerButtons, answerFor, soundingShape } from '../music/chords';
 import { type Difficulty, type Outcome, WeaknessModel } from './model';
@@ -74,7 +75,7 @@ export class ChordModel {
     let row = this.conf.get(t.quality);
     if (!row) this.conf.set(t.quality, (row = new Map()));
     for (const [a, w] of row) row.set(a, w * this.recency);
-    if (!t.correct) row.set(t.answer, (row.get(t.answer) ?? 0) + 1);
+    if (!t.correct && t.answer !== 'unsure') row.set(t.answer, (row.get(t.answer) ?? 0) + 1);
   }
 
   errorRate = (key: string) => this.w.errorRate(key);
@@ -128,7 +129,8 @@ export interface ChordRow {
   medianRt: number; // of right answers, from the chord's onset, ms
   top: { answer: ChordAnswer; share: number } | null; // what it is most often taken for
   stage: Stage;
-  answers: Map<ChordAnswer, number>; // every answer given, right ones included
+  answers: Map<ChordAnswer, number>; // every button pressed, right ones included
+  unsure: number; // answered 모르겠음
 }
 
 export interface ChordColumn {
@@ -145,7 +147,7 @@ const INVERSIONS = ['기본 위치', '첫째 자리바꿈', '둘째 자리바꿈
 /** Trials must be oldest first. */
 export function analyzeChords(trials: ChordTrialRec[]) {
   const overall = { random: rate(), biased: rate() };
-  const rows = new Map<Shape, { n: number; hit: number; rts: number[]; answers: Map<ChordAnswer, number> }>();
+  const rows = new Map<Shape, { n: number; hit: number; rts: number[]; answers: Map<ChordAnswer, number>; unsure: number }>();
   const cols = new Map<ChordAnswer, { pressed: number; fa: number; offeredNot: number }>();
   const col = (a: ChordAnswer) => {
     if (!cols.has(a)) cols.set(a, { pressed: 0, fa: 0, offeredNot: 0 });
@@ -165,17 +167,20 @@ export function analyzeChords(trials: ChordTrialRec[]) {
     if (t.aided) aided++;
     count(t.selection === 'random' ? overall.random : overall.biased, ok);
     const { shape, inversion } = soundingShape(t.quality, t.inversion);
-    if (!rows.has(shape)) rows.set(shape, { n: 0, hit: 0, rts: [], answers: new Map() });
+    if (!rows.has(shape)) rows.set(shape, { n: 0, hit: 0, rts: [], answers: new Map(), unsure: 0 });
     const row = rows.get(shape)!;
     row.n++;
     if (ok) row.hit++;
-    row.answers.set(t.answer, (row.answers.get(t.answer) ?? 0) + 1);
+    if (t.answer === 'unsure') row.unsure++;
+    else {
+      row.answers.set(t.answer, (row.answers.get(t.answer) ?? 0) + 1);
+      col(t.answer).pressed++;
+    }
     const lat = chordLatency(t);
     if (t.correct && lat >= 0) {
       row.rts.push(lat);
       okLat.push(lat);
     }
-    col(t.answer).pressed++;
     for (const c of t.choices) {
       const o = col(c); // every button that was offered has a column, pressed or not
       if (c === t.answerKey) continue;
@@ -197,14 +202,14 @@ export function analyzeChords(trials: ChordTrialRec[]) {
     const medianRt = medianOf(x.rts);
     // the right button for this shape, as the trials themselves say
     const wrong = [...x.answers.entries()].filter(([a]) => !isRightFor(shape, a)).sort((a, b) => b[1] - a[1]);
-    const errors = wrong.reduce((s, [, v]) => s + v, 0);
+    const errors = wrong.reduce((s, [, v]) => s + v, x.unsure);
     const top = wrong.length ? { answer: wrong[0][0], share: wrong[0][1] / errors } : null;
     let stage: Stage;
     if (x.n < 6) stage = 'sparse';
     else if (hit >= 0.85) stage = Number.isFinite(medianRt) && medianRt <= fastMs ? 'solid' : 'slow';
     else if (wrong.length && wrong[0][1] >= 3 && top!.share >= 0.4) stage = 'confused';
     else stage = hit >= 0.6 ? 'learning' : 'weak';
-    return { shape, n: x.n, hit, lo, hi, medianRt, top, stage, answers: x.answers };
+    return { shape, n: x.n, hit, lo, hi, medianRt, top, stage, answers: x.answers, unsure: x.unsure };
   });
   const columns: ChordColumn[] = COLUMN_ORDER.filter((a) => cols.has(a)).map((answer) => ({ answer, ...cols.get(answer)! }));
   const list = (m: Map<string, Rate>, order?: string[]) =>

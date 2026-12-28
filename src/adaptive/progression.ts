@@ -1,9 +1,11 @@
 // Weakness model and statistics for 화음 진행 듣기. Scoring follows the other exercises: a right
 // answer that was slow or needed a replay counts partly, one after the hint counts mostly as
 // a miss, and the random half of the questions is the measurement. Every chord of a question is
-// scored on its own, as every note of a melody is.
+// scored on its own, as every note of a melody is. 모르겠음 is a miss, but not a confusion with
+// another chord, and its time is not an answer's (session/heard.ts).
 import type { ProgressionTrialRec } from '../data/db';
 import { type Mode, pc } from '../music/theory';
+import { UNSURE } from '../session/heard';
 import { type Outcome, WeaknessModel, modeTag } from './model';
 import { type Rate, type Stage, wilson } from './stats';
 
@@ -19,9 +21,9 @@ export function progressionPatterns(mode: Mode, roots: readonly number[]): strin
 export const progressionHits = (t: ProgressionTrialRec): boolean[] => t.correct.map((c) => c && !t.aided);
 export const progressionOk = (t: ProgressionTrialRec) => t.allCorrect && !t.aided;
 
-/** Time from each chord first sounding to its answer. NaN for an answer given before it sounded. */
+/** Time from each chord first sounding to its answer. NaN for an answer given before it sounded, and for 모르겠음. */
 export const chordLatencies = (t: ProgressionTrialRec): number[] =>
-  t.roots.map((_, i) => (t.tInputs[i] ?? NaN) - (t.tAudioStart + i * t.step * 1000)).map((x) => (x >= 0 ? x : NaN));
+  t.roots.map((_, i) => (t.tInputs[i] ?? NaN) - (t.tAudioStart + i * t.step * 1000)).map((x, i) => (x >= 0 && t.answer[i] !== UNSURE ? x : NaN));
 
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
 const medianOf = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : NaN);
@@ -69,7 +71,7 @@ export class ProgressionModel {
     t.roots.forEach((r, i) => {
       for (const [k, v] of this.conf) if (k.startsWith(`${m}:${r}>`)) this.conf.set(k, v * this.recency);
       const k = `${m}:${r}>${t.answer[i]}`;
-      if (!t.correct[i]) this.conf.set(k, (this.conf.get(k) ?? 0) + 1);
+      if (!t.correct[i] && t.answer[i] !== UNSURE) this.conf.set(k, (this.conf.get(k) ?? 0) + 1);
     });
   }
 
@@ -105,7 +107,8 @@ export interface FunctionRow {
   medianRt: number; // of right answers, ms from the chord's onset
   top: { answer: number; share: number } | null; // what it is most often taken for
   stage: Stage;
-  answers: Map<number, number>; // every answer given, right ones included
+  answers: Map<number, number>; // every button pressed, right ones included
+  unsure: number; // answered 모르겠음
 }
 
 /** How far the root moved into a chord: by a fourth or fifth, a third, or a step. */
@@ -123,10 +126,10 @@ export function analyzeProgressions(trials: ProgressionTrialRec[]) {
   const place: Rate[] = [];
   const timbre = new Map<string, Rate>();
   const sinceKey = [rate(), rate(), rate()]; // questions since the key was given: 0, 1-2, 3 or more
-  const rows = new Map<string, { n: number; hit: number; rts: number[]; offeredNot: number; fa: number; answers: Map<number, number> }>();
+  const rows = new Map<string, { n: number; hit: number; rts: number[]; offeredNot: number; fa: number; answers: Map<number, number>; unsure: number }>();
   const row = (mode: Mode, root: number) => {
     const k = `${modeTag(mode)}:${root}`;
-    if (!rows.has(k)) rows.set(k, { n: 0, hit: 0, rts: [], offeredNot: 0, fa: 0, answers: new Map() });
+    if (!rows.has(k)) rows.set(k, { n: 0, hit: 0, rts: [], offeredNot: 0, fa: 0, answers: new Map(), unsure: 0 });
     return rows.get(k)!;
   };
   const okLat: number[] = [];
@@ -152,7 +155,8 @@ export function analyzeProgressions(trials: ProgressionTrialRec[]) {
       const x = row(t.mode, r);
       x.n++;
       if (hits[i]) x.hit++;
-      x.answers.set(t.answer[i], (x.answers.get(t.answer[i]) ?? 0) + 1);
+      if (t.answer[i] === UNSURE) x.unsure++;
+      else x.answers.set(t.answer[i], (x.answers.get(t.answer[i]) ?? 0) + 1);
       if (t.correct[i] && Number.isFinite(lat[i])) {
         x.rts.push(lat[i]);
         okLat.push(lat[i]);
@@ -176,14 +180,14 @@ export function analyzeProgressions(trials: ProgressionTrialRec[]) {
       const [lo, hi] = wilson(x.hit, x.n);
       const medianRt = medianOf(x.rts);
       const wrong = [...x.answers.entries()].filter(([a]) => a !== root).sort((a, b) => b[1] - a[1]);
-      const errors = wrong.reduce((s, [, v]) => s + v, 0);
+      const errors = wrong.reduce((s, [, v]) => s + v, x.unsure);
       const top = wrong.length ? { answer: wrong[0][0], share: wrong[0][1] / errors } : null;
       let stage: Stage;
       if (x.n < 6) stage = 'sparse';
       else if (hit >= 0.85) stage = Number.isFinite(medianRt) && medianRt <= fastMs ? 'solid' : 'slow';
       else if (wrong.length && wrong[0][1] >= 3 && top!.share >= 0.4) stage = 'confused';
       else stage = hit >= 0.6 ? 'learning' : 'weak';
-      return { mode: (m === 'M' ? 'major' : 'minor') as Mode, root, n: x.n, hit, lo, hi, fa: x.offeredNot ? x.fa / x.offeredNot : 0, medianRt, top, stage, answers: x.answers };
+      return { mode: (m === 'M' ? 'major' : 'minor') as Mode, root, n: x.n, hit, lo, hi, fa: x.offeredNot ? x.fa / x.offeredNot : 0, medianRt, top, stage, answers: x.answers, unsure: x.unsure };
     })
     .sort((a, b) => (a.mode === b.mode ? a.root - b.root : a.mode === 'major' ? -1 : 1));
   return {

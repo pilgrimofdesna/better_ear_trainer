@@ -18,6 +18,7 @@ import { PROGRESSION_RUN, buildProgressionQuestion, type ProgressionQuestion } f
 import { bassScene, chordScene, chordsScene, unfoldScene, type Scene, type Score } from '../session/progressionScenes';
 import { noPresentation, notePlayback } from '../session/question';
 import { EXAM_ADVANCE_MS, examSlot } from '../session/exam';
+import { UNSURE } from '../session/heard';
 import { SLIPS, countSlips } from '../session/rescue';
 import { addFollowup, addTrial, allProgressionTrials, db, endSession, startSession, voidTrial, type ProgressionTrialRec } from '../data/db';
 import { type Mode, labelFor } from '../music/theory';
@@ -321,7 +322,8 @@ export function ProgressionTrainer() {
     const tSubmit = wall();
     const correct = answer.map((a, i) => a === question.roots[i]);
     const allCorrect = correct.every(Boolean);
-    const cmp = !st.exam && !allCorrect && (settings.value.autoCompare ?? true);
+    const named = answer.some((a) => a !== UNSURE); // a chord of theirs to set beside the right ones (session/heard.ts)
+    const cmp = !st.exam && !allCorrect && named && (settings.value.autoCompare ?? true);
     const unfolds = !st.exam && allCorrect && settings.value.progression.unfold;
     const sessionId = (await st.sessionId)!;
     const rec: ProgressionTrialRec = {
@@ -405,9 +407,11 @@ export function ProgressionTrainer() {
       if (settings.value.autoNext) advanceLater(wait + ADVANCE_PAUSE_MS);
       return;
     }
-    buzz(MISS);
+    if (answer.some((a, i) => a !== UNSURE && !correct[i])) buzz(MISS);
     // the line as answered, then as it was: in the key, so that each chord is heard doing its work
-    if (cmp) show(question, [chordsScene(question, '♪ 내 답', { answer, step: COMPARE_STEP }), chordsScene(question, '♪ 정답', { step: COMPARE_STEP })], 0.25);
+    const real = chordsScene(question, '♪ 정답', { step: COMPARE_STEP });
+    if (cmp) show(question, [chordsScene(question, '♪ 내 답', { answer, step: COMPARE_STEP }), real], 0.25);
+    else if (!named && (settings.value.autoCompare ?? true)) show(question, [real], 0.25);
     else setScore(chordsScene(question, '').score);
   }
 
@@ -422,7 +426,13 @@ export function ProgressionTrainer() {
       listen(q, scene);
       return;
     }
-    if (st.phase !== 'listening' && st.phase !== 'answer') return;
+    enter(root);
+  }
+
+  /** The answer to the next chord: its root, or UNSURE. */
+  function enter(root: number) {
+    const st = r.current;
+    if (!q || (st.phase !== 'listening' && st.phase !== 'answer')) return;
     if (st.input.length >= st.begun) return; // the chord to answer has not sounded yet
     st.tInputs.push(wall());
     buzz(TAP);
@@ -523,15 +533,16 @@ export function ProgressionTrainer() {
     go('home');
   }
 
-  // PC keyboard: 1–7 = the chord on that degree, Space = replay, C = context, H = hint,
-  // Backspace = undo, Enter = next / start
+  // PC keyboard: 1–7 = the chord on that degree, 0 = 모르겠음, Space = replay, C = context,
+  // H = hint, Backspace = undo, Enter = next / start
   const typed = useRef<(e: KeyboardEvent) => void>(() => {});
   typed.current = (e: KeyboardEvent) => {
     const digit = /^Digit([1-7])$/.exec(e.code);
     if (digit) {
       const f = q && FUNCTIONS[q.mode].find((x) => columnOf(q.mode, x.root) === +digit[1] - 1);
       if (f) pick(f.root);
-    } else if (e.code === 'Space') replay(false);
+    } else if (e.code === 'Digit0') enter(UNSURE);
+    else if (e.code === 'Space') replay(false);
     else if (e.code === 'KeyC') replay(true);
     else if (e.code === 'KeyH') hint();
     else if (e.code === 'Backspace') undo();
@@ -596,10 +607,10 @@ export function ProgressionTrainer() {
             </p>
             <p class="muted small">
               {exam
-                ? '시험이에요. 정답도, 맞았는지도 알려 주지 않고 힌트도 없어요. 문제는 모두 랜덤으로 나와요.'
+                ? '시험이에요. 정답도, 맞았는지도 알려 주지 않고 힌트도 없어요. 문제는 모두 랜덤으로 나와요. 확신이 없으면 찍지 말고 모르겠음을 누르세요.'
                 : s.progression.unfold
-                  ? '맞히면 같은 화음을 펼침화음이나 두 성부로 풀어서 피아노로 들려줘요.'
-                  : '틀리면 고른 화음들과 정답을 이어서 들려줘요.'}
+                  ? '맞히면 같은 화음을 펼침화음이나 두 성부로 풀어서 피아노로 들려줘요. 확신이 없으면 찍지 말고 힌트나 모르겠음을 쓰세요.'
+                  : '틀리면 고른 화음들과 정답을 이어서 들려줘요. 확신이 없으면 찍지 말고 힌트나 모르겠음을 쓰세요.'}
             </p>
             <button class="primary" onClick={() => next()}>
               첫 문제 듣기
@@ -611,11 +622,12 @@ export function ProgressionTrainer() {
             <div class="prog-slots" style={{ '--n': String(n) }}>
               {q.roots.map((root, i) => {
                 const filled = i < input.length;
-                const cls = result ? (result[i] ? 'good' : 'bad') : !filled && i === input.length && i < begun ? 'cur' : '';
+                const blank = filled && input[i] === UNSURE;
+                const cls = result ? (result[i] ? 'good' : blank ? 'unsure' : 'bad') : !filled && i === input.length && i < begun ? 'cur' : '';
                 return (
                   <div class={`slot ${filled ? 'filled' : ''} ${cls}`} onClick={() => result && pick(root)}>
                     <div>
-                      {filled && <span class="num">{numeralOf(q.mode, input[i])}</span>}
+                      {filled && <span class="num">{blank ? '?' : numeralOf(q.mode, input[i])}</span>}
                       {result && !result[i] && <span class="fix num">{numeralOf(q.mode, root)}</span>}
                     </div>
                   </div>
@@ -681,6 +693,9 @@ export function ProgressionTrainer() {
               )}
               <button class="ghost" onClick={skip}>
                 건너뛰기
+              </button>
+              <button class="reply" onClick={() => enter(UNSURE)} disabled={phase === 'cue' || input.length >= begun}>
+                모르겠음
               </button>
             </div>
           )}

@@ -132,6 +132,10 @@ button:disabled { opacity: 0.4; }
 .orb.listening { animation: pulse 1.4s ease-in-out infinite; }
 .orb.good { color: var(--gold); border-color: var(--gold); box-shadow: 0 0 40px var(--gold-glow), inset 0 0 30px rgba(246, 215, 122, 0.25); }
 .orb.bad { color: var(--gold); border-color: rgba(255, 143, 163, 0.6); }
+.orb.unsure { color: var(--gold); }
+/* how a note was heard, told after the answer; the row keeps its height before it */
+.told { min-height: 36px; justify-content: center; }
+.heard-as { width: 100%; }
 @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 rgba(143, 199, 255, 0); } 50% { box-shadow: 0 0 34px rgba(143, 199, 255, 0.35); } }
 @media (prefers-reduced-motion: reduce) { .orb.listening { animation: none; } }
 
@@ -151,6 +155,7 @@ button:disabled { opacity: 0.4; }
 .slot.cur { border-color: var(--sky); }
 .slot.good { border-color: var(--gold); color: var(--gold); box-shadow: 0 0 14px rgba(246, 215, 122, 0.3); }
 .slot.bad { border-color: var(--bad); color: var(--bad); }
+.slot.unsure { color: var(--muted); }
 .slot .fix { display: block; font-size: 12px; color: var(--gold); line-height: 1; }
 
 .controls { display: flex; gap: 8px; }
@@ -211,6 +216,8 @@ select {
 
 /* ---- trainer extras ---- */
 .controls.minor button { padding: 8px; min-height: 38px; font-size: 13px; color: var(--muted); }
+/* 모르겠음 is an answer, so it looks like one, unlike the ways around a question beside it */
+.controls.minor button.reply { color: var(--ink); }
 .slot.free { border-style: dotted; opacity: 0.7; }
 
 /* ---- chord trainer ---- */
@@ -227,7 +234,7 @@ select {
 .pad.chords.six .deg { font-size: 17px; }
 .pad.chords .deg .sol { font-size: 10px; white-space: nowrap; }
 .pad.chords.six .deg .sol { font-size: 9px; }
-/* a chord or a tone that is switched off keeps its slot: the other buttons never move */
+/* a chord that is switched off keeps its slot: the other buttons never move */
 div.deg.off { border: 1px dashed var(--line); border-radius: 12px; opacity: 0.45; }
 
 /* ---- stats: mastery map, intervals ---- */

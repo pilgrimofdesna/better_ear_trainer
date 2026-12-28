@@ -275,6 +275,31 @@ describe('followups', () => {
   });
 });
 
+describe('what a note was heard as, told after the answer', () => {
+  it('is read back beside the trial, the last word counting, and never written into it', async () => {
+    await fill('pc', T0, 1, 4);
+    const ts = await db.trials.orderBy('id').toArray();
+    const tell = (i: number, felt: number | null, after: number) =>
+      addFollowup({ trialId: ts[i].id!, sessionId: ts[i].sessionId, probes: 0, postReplays: 0, postContextReplays: 0, felt, tLeave: ts[i].tSubmit + after });
+    await tell(0, 7, 1000);
+    await tell(1, 7, 1000); // changed their mind while the page was hidden
+    await tell(1, -2, 2000);
+    await tell(2, 7, 1000); // taken back
+    await tell(2, null, 2000);
+    await addFollowup({ trialId: ts[1].id!, sessionId: ts[1].sessionId, probes: 1, postReplays: 0, postContextReplays: 0, tLeave: ts[1].tSubmit + 3000 }); // only listening
+    const felt = async () => (await allTrials()).map((t) => ('felt' in t ? t.felt : 'none'));
+    expect(await felt()).toEqual([7, -2, 'none', 'none']);
+    expect((await db.trials.toArray()).some((t) => 'felt' in t)).toBe(false);
+
+    const backup = await exportBackup();
+    await db.delete();
+    await db.open();
+    await fill('phone', T0 + HOUR, 1, 3);
+    await importBackup(backup);
+    expect((await felt()).slice(0, 4)).toEqual([7, -2, 'none', 'none']);
+  });
+});
+
 describe('chord progressions', () => {
   const progression = (sessionId: number, index: number) =>
     ({ ...trial(sessionId, index, T0, 'pc'), exercise: 'progression', task: 'function', roots: [0, 5, 7], answer: [0, 2, 7], correct: [true, false, true], allCorrect: false }) as unknown as ProgressionTrialRec;

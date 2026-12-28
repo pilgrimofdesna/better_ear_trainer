@@ -14,7 +14,7 @@
 //   moved together by up to 50 cents (`shift`), so the key pressed always sounds like the
 //   question did;
 // - every white and black key answers, in or out of the scale, as on a piano (so a trial's
-//   choiceSet is all twelve);
+//   choiceSet is all twelve, as the pad's is too since v0.17, see heard.ts);
 // - a single note's key sounds when pressed, as on a piano, and that press is the answer;
 // - while a melody is being answered the keys are silent (since v0.16, the user's wish). Up to
 //   v0.15 they sounded: the notes pressed covered the melody still held in memory, and a wrong

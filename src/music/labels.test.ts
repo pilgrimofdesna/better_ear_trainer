@@ -1,30 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { padSlots } from './DegreePad';
-import { presetDegrees } from '../music/theory';
+import { labelFor } from './theory';
 
-describe('answer buttons', () => {
-  const all = Array.from({ length: 12 }, (_, p) => p);
-
-  it('stand side by side up to seven', () => {
-    for (const mode of ['major', 'minor'] as const) {
-      const scale = presetDegrees('diatonic', mode, []);
-      expect(padSlots(scale)).toEqual({ cols: 7, slots: scale });
-    }
-    expect(padSlots([0, 6, 11])).toEqual({ cols: 3, slots: [0, 6, 11] });
-  });
-
-  it('are two even rows of six beyond that, nothing like a piano', () => {
-    expect(padSlots(all)).toEqual({ cols: 6, slots: all });
-  });
-
-  it('keep their places when a tone is not in play, as do under a drone', () => {
-    const { cols, slots } = padSlots(all.slice(1));
-    expect(cols).toBe(6);
-    expect(slots).toEqual([null, ...all.slice(1)]);
-  });
-});
-
-import { labelFor } from '../music/theory';
 describe('naming systems', () => {
   it('names minor degrees in each system', () => {
     // C minor (tonicPc 0): 1, ♭3 and the raised 7th

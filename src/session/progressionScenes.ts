@@ -6,6 +6,7 @@ import type { NoteEvent } from '../music/context';
 import { type Family, bassEvents, familyOf, numeralOf, progressionEvents, voiceChord } from '../music/progression';
 import { TEXTURE_NAMES, type Part, type Texture, unfold } from '../music/unfold';
 import type { TimbreId } from '../audio/timbres';
+import { UNSURE } from './heard';
 import type { ProgressionQuestion } from './progressionQuestion';
 
 export interface ChartChord {
@@ -39,11 +40,13 @@ export interface Scene {
 
 type Asked = Pick<ProgressionQuestion, 'mode' | 'tonicPc' | 'timbre' | 'roots' | 'voiced' | 'step'>;
 
-/** The chords as they were answered: the right ones as they sounded, each other one placed near its neighbour. */
+/** The chords as they were answered: the right ones as they sounded, each other one placed near the one before it. No notes for 모르겠음. */
 export function voicedAs(q: Asked, answer: readonly number[]): number[][] {
-  const out: number[][] = [];
-  answer.forEach((root, i) => out.push(root === q.roots[i] ? q.voiced[i] : voiceChord(q.mode, root, q.tonicPc, out[i - 1] ?? q.voiced[0])));
-  return out;
+  let near = q.voiced[0];
+  return answer.map((root, i) => {
+    if (root === UNSURE) return [];
+    return (near = root === q.roots[i] ? q.voiced[i] : voiceChord(q.mode, root, q.tonicPc, near));
+  });
 }
 
 const cloud = (q: Asked, root: number, notes: readonly number[], from: number, to: number): ChartChord => ({
@@ -55,12 +58,13 @@ const cloud = (q: Asked, root: number, notes: readonly number[], from: number, t
   to,
 });
 
-/** The question's chords, or with `answer` the chords that were answered (the wrong ones marked). */
+/** The question's chords, or with `answer` the chords that were answered (the wrong ones marked, a rest for 모르겠음). */
 export function chordsScene(q: Asked, say: string, opts: { answer?: readonly number[]; step?: number } = {}): Scene {
   const roots = opts.answer ?? q.roots;
   const voiced = opts.answer ? voicedAs(q, opts.answer) : q.voiced;
   const step = opts.step ?? q.step;
-  const chords = roots.map((r, i) => {
+  const chords = roots.flatMap((r, i) => {
+    if (r === UNSURE) return [];
     const c = cloud(q, r, voiced[i], i * step, (i + 1) * step);
     return r === q.roots[i] ? c : { ...c, look: 'wrong' as const };
   });

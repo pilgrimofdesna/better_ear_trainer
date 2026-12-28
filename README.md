@@ -62,5 +62,6 @@ npm run build
 | `src/music/progression.ts`, `src/music/unfold.ts` | 조 안의 화음 진행과 보이싱, 그 화음을 펼침화음과 두 성부로 풀어 짓기 |
 | `src/session/progressionQuestion.ts`, `src/session/progressionScenes.ts`, `src/adaptive/progression.ts` | 화음 진행 문제 출제, 답한 뒤 들려주는 장면, 화음별 약점 모델과 통계 |
 | `src/session/keyboard.ts`, `src/session/exam.ts`, `src/session/rescue.ts` | 건반 모드, 시험 모드, 조 되찾기 |
+| `src/session/heard.ts` | 들린 대로 답하기: 모르겠음, 답한 뒤 남기는 들린 음 |
 | `src/data/native.ts` | 안드로이드 앱에서만: 백업 공유, 뒤로 가기 |
 | `src/ui/` | 화면 (홈, 훈련, 코드 훈련, 화음 진행 훈련, 통계, 설정, 밤하늘과 은하) |

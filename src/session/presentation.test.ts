@@ -73,13 +73,14 @@ describe('drone questions', () => {
     });
 
   for (const exercise of ['single', 'dictation'] as const) {
-    it(exercise + ': never asks or offers do over a drone', () => {
+    it(exercise + ': never asks for do over a drone, but it can be answered', () => {
       for (const preset of ['diatonic', 'chromatic'] as const) {
         for (let i = 0; i < 150; i++) {
           const q = build(exercise, true, false, preset);
           expect(q.drone).toBe(true);
-          expect(q.choiceSet).not.toContain(0);
+          expect(q.degreePool).not.toContain(0);
           expect(q.target.map(pc)).not.toContain(0);
+          expect(q.choiceSet).toHaveLength(12);
         }
       }
     });
@@ -103,7 +104,7 @@ describe('drone questions', () => {
   it('off means no drone and do stays in', () => {
     const q = build('single', false, false);
     expect(q.drone).toBe(false);
-    expect(q.choiceSet).toContain(0);
+    expect(q.degreePool).toContain(0);
   });
 });
 

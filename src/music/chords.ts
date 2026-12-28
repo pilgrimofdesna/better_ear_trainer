@@ -6,6 +6,9 @@ export type Quality = 'maj' | 'min' | 'dim' | 'aug' | 'sus4' | 'sus2';
 /** What the user answers: sus4 and sus2 share one button unless they are split in settings. */
 export type ChordAnswer = Quality | 'sus';
 
+/** An answer as given: a button, or 모르겠음 (since v0.17, session/heard.ts). */
+export type ChordReply = ChordAnswer | 'unsure';
+
 export const QUALITIES: readonly Quality[] = ['maj', 'min', 'dim', 'aug', 'sus4', 'sus2'];
 
 export const CHORD_TONES: Record<Quality, readonly [number, number, number]> = {

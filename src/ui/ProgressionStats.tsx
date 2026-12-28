@@ -23,6 +23,7 @@ function cleanOnly(trials: ProgressionTrialRec[]): ProgressionTrialRec[] {
 
 function Confusions({ mode, rows }: { mode: Mode; rows: FunctionRow[] }) {
   const columns = [...new Set(rows.flatMap((r) => [r.root, ...r.answers.keys()]))].sort((a, b) => a - b);
+  const unsure = rows.some((r) => r.unsure > 0);
   return (
     <div class="scroll-x">
       <table class="grid">
@@ -32,6 +33,7 @@ function Confusions({ mode, rows }: { mode: Mode; rows: FunctionRow[] }) {
             {columns.map((c) => (
               <th class="num">{numeralOf(mode, c)}</th>
             ))}
+            {unsure && <th>?</th>}
             <th>정답률</th>
             <th>오경보</th>
           </tr>
@@ -45,6 +47,7 @@ function Confusions({ mode, rows }: { mode: Mode; rows: FunctionRow[] }) {
                 const share = r.n ? v / r.n : 0;
                 return <td style={{ background: v ? (c === r.root ? `rgba(246,215,122,${share * 0.6})` : `rgba(255,143,163,${share * 0.9})`) : undefined }}>{v || ''}</td>;
               })}
+              {unsure && <td style={{ background: r.unsure ? `rgba(143,199,255,${(r.unsure / r.n) * 0.6})` : undefined }}>{r.unsure || ''}</td>}
               <td class={r.n < 8 ? 'dim' : ''}>
                 {fmt(r.hit)} <span class="muted">· {r.n}</span>
               </td>
@@ -142,7 +145,7 @@ export function ProgressionStats({ clean }: { clean: boolean }) {
       <div class="card">
         <h2>혼동 행렬</h2>
         <p class="muted small">
-          행 = 울린 화음, 열 = 고른 답. 같은 색끼리는 하는 일이 비슷해서 헷갈리기 쉬워요. <span class="fam T">파랑</span>은 쉬고, <span class="fam S">보라</span>는 떠나고, <span class="fam D">초록</span>은 돌아가려는 화음이에요.
+          행 = 울린 화음, 열 = 고른 답{a.rows.some((r) => r.unsure > 0) && ', ? = 모르겠음'}. 같은 색끼리는 하는 일이 비슷해서 헷갈리기 쉬워요. <span class="fam T">파랑</span>은 쉬고, <span class="fam S">보라</span>는 떠나고, <span class="fam D">초록</span>은 돌아가려는 화음이에요.
         </p>
         {modes.map(({ mode, name, rows }) => (
           <>

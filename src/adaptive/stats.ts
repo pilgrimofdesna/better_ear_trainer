@@ -1,9 +1,11 @@
 // Analysis of the trial log: random vs biased performance, chance-corrected per-degree
 // scores (hit rate vs how often the user presses that answer), response times, and
 // accuracy spread across tonic height / register / timbre. Notes whose answer was shown
-// as a hint are never scored.
+// as a hint are never scored. 모르겠음 (session/heard.ts) is a miss in every hit rate, but not an
+// answer: it is left out of what tones are taken for and of the answer times.
 import type { Selection, TrialRec } from '../data/db';
 import { type Mode, pc } from '../music/theory';
+import { UNSURE, heardAs } from '../session/heard';
 import { slipped } from '../session/rescue';
 import { WeaknessModel, noteLatencies, patternNotes, scored, trialOk, trialPatterns, units } from './model';
 
@@ -63,7 +65,7 @@ export function mastery(trials: TrialRec[]): MasteryRow[] {
   for (const mode of ['major', 'minor'] as const) {
     const ts = trials.filter((t) => t.mode === mode);
     if (!ts.length) continue;
-    const g = Array.from({ length: 12 }, () => ({ n: 0, hit: 0, offeredNot: 0, fa: 0, rts: [] as number[], conf: new Map<number, number>() }));
+    const g = Array.from({ length: 12 }, () => ({ n: 0, hit: 0, offeredNot: 0, fa: 0, rts: [] as number[], conf: new Map<number, number>(), unsure: 0 }));
     for (const t of ts) {
       const lat = noteLatencies(t);
       t.target.forEach((s, j) => {
@@ -74,7 +76,11 @@ export function mastery(trials: TrialRec[]): MasteryRow[] {
         if (ans === p) {
           if (!t.aided) g[p].hit++;
           if (Number.isFinite(lat[j])) g[p].rts.push(lat[j]);
-        } else g[p].conf.set(ans, (g[p].conf.get(ans) ?? 0) + 1);
+        } else {
+          const heard = heardAs(t, j); // a wrong key for a tone heard right is not a confusion
+          if (heard === UNSURE) g[p].unsure++;
+          else if (heard !== p) g[p].conf.set(heard, (g[p].conf.get(heard) ?? 0) + 1);
+        }
         for (const c of t.choiceSet) {
           if (c === p) continue;
           g[c].offeredNot++;
@@ -82,9 +88,9 @@ export function mastery(trials: TrialRec[]): MasteryRow[] {
         }
       });
     }
-    // on the keyboard keys that are never asked are offered too, and their rare presses would
-    // pull the usual rate down
-    const asksLess = ts.some((t) => t.keyboard);
+    // tones that are never asked can be pressed too (on the keyboard, and since v0.17 on the pad),
+    // and their rare presses would pull the usual rate down
+    const asksLess = ts.some((t) => t.keyboard || t.choiceSet.length > t.degreePool.length);
     const fas = g.filter((x) => x.offeredNot >= 20 && (!asksLess || x.n > 0)).map((x) => x.fa / x.offeredNot);
     const base = medianOf(fas);
     g.forEach((x, p) => {
@@ -92,7 +98,7 @@ export function mastery(trials: TrialRec[]): MasteryRow[] {
       const hit = x.n ? x.hit / x.n : NaN;
       const [lo, hi] = wilson(x.hit, x.n);
       const fa = x.offeredNot ? x.fa / x.offeredNot : 0;
-      const errors = [...x.conf.values()].reduce((a, b) => a + b, 0);
+      const errors = [...x.conf.values()].reduce((a, b) => a + b, x.unsure);
       const best = [...x.conf.entries()].sort((a, b) => b[1] - a[1])[0];
       const top = best && errors ? { answer: best[0], share: best[1] / errors } : null;
       const medianRt = medianOf(x.rts);
@@ -106,6 +112,61 @@ export function mastery(trials: TrialRec[]): MasteryRow[] {
     });
   }
   return rows;
+}
+
+// ---- 모르겠음, and what was told after the answer ----
+
+export interface HeardRow {
+  mode: Mode;
+  pc: number;
+  n: number; // times asked
+  unsure: number; // answered 모르겠음
+  felt: Map<number, number>; // told after the answer: heard as another tone, whatever was pressed
+  doubt: number; // a tone was pressed, and told after it that it was not sure
+}
+
+/**
+ * How often the user could not say, and what notes were heard as where the answer alone would not
+ * show it (session/heard.ts). Only degrees with something to tell have a row.
+ */
+export function heardReport(trials: TrialRec[]) {
+  const rows = new Map<string, HeardRow>();
+  const named = rate(); // the answers that name a tone, and how many of them were right
+  let unsure = 0;
+  let hidden = 0; // right answers that were heard as another tone
+  let slips = 0; // wrong answers to a note that was heard right
+  for (const t of trials) {
+    t.target.forEach((s, i) => {
+      if (!scored(t, i)) return;
+      const p = pc(s);
+      const k = `${t.mode}:${p}`;
+      if (!rows.has(k)) rows.set(k, { mode: t.mode, pc: p, n: 0, unsure: 0, felt: new Map(), doubt: 0 });
+      const row = rows.get(k)!;
+      row.n++;
+      if (t.answer[i] === UNSURE) {
+        row.unsure++;
+        unsure++;
+        return;
+      }
+      named.n++;
+      if (t.correct[i]) named.ok++;
+      if (t.felt === undefined) return;
+      if (t.felt === UNSURE) row.doubt++;
+      else if (t.felt !== p) {
+        row.felt.set(t.felt, (row.felt.get(t.felt) ?? 0) + 1);
+        if (t.correct[i]) hidden++;
+      } else if (!t.correct[i]) slips++;
+    });
+  }
+  return {
+    unsure,
+    named,
+    hidden,
+    slips,
+    rows: [...rows.values()]
+      .filter((r) => r.unsure || r.felt.size || r.doubt)
+      .sort((a, b) => (a.mode === b.mode ? a.pc - b.pc : a.mode === 'major' ? -1 : 1)),
+  };
 }
 
 /** Outcomes (true = correct) of the scored notes that belong to any of the keys, each note once. */
@@ -288,13 +349,13 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
       if (!scored(t, j)) return;
       const target = pc(s);
       const ans = t.answer[j];
-      chanceSum += 1 / Math.max(1, t.choiceSet.length);
+      chanceSum += 1 / Math.max(1, Math.min(t.choiceSet.length, t.degreePool.length)); // a guess among the tones that can come
       chanceN++;
       const g = get(target);
       g.n++;
       if (ans === target && !t.aided) g.hit++; // an answer after the hint button is not a clean hit
       if (Number.isFinite(lat[j])) g.rts.push(lat[j]);
-      get(ans).pressed++;
+      if (ans !== UNSURE) get(ans).pressed++;
       for (const c of t.choiceSet) {
         if (c === target) continue;
         const o = get(c);
@@ -378,7 +439,7 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
     if (!use(i) || t.exercise !== 'dictation' || t.target.length < 2) return;
     const full = t.target.every((_, j) => scored(t, j));
     if (full) {
-      const moveOk = t.target.every((s, j) => j === 0 || pc(t.answer[j] - t.answer[j - 1]) === pc(s - t.target[j - 1]));
+      const moveOk = !t.answer.includes(UNSURE) && t.target.every((s, j) => j === 0 || pc(t.answer[j] - t.answer[j - 1]) === pc(s - t.target[j - 1]));
       if (t.correct.every(Boolean)) errorTypes.ok++;
       else if (!t.correct[0]) errorTypes[moveOk ? 'shifted' : 'firstWrong']++;
       else errorTypes.laterWrong++;
@@ -389,7 +450,7 @@ export function analyze(trials: TrialRec[], opts: { cleanOnly?: boolean } = {}) 
       if (d !== 0) add(moves[Math.abs(d) <= 2 ? 'step' : Math.abs(d) <= 4 ? 'third' : 'leap'], [t.correct[j]]);
       if (!scored(t, j - 1)) continue;
       add(t.correct[j - 1] ? afterNote.ok : afterNote.bad, [t.correct[j]]);
-      if (d !== 0 && Math.abs(d) <= 6) {
+      if (d !== 0 && Math.abs(d) <= 6 && t.answer[j] !== UNSURE && t.answer[j - 1] !== UNSURE) {
         const ai = ((((t.answer[j] - t.answer[j - 1]) % 12) + 18) % 12) - 6;
         moveShape.n++;
         if (Math.sign(ai) === Math.sign(d)) moveShape.direction++;
